@@ -81,11 +81,19 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .ghead { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .ghead b { font-family: var(--f-display); font-size: 15px; }
 .ghead span { color: var(--muted); font-size: 13px; }
-.row { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(150px, 1fr) minmax(170px, 1fr) minmax(170px, 1fr) 120px; gap: 14px; align-items: center; }
+.row { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; grid-template-columns: minmax(150px, 1.3fr) minmax(120px, .9fr) minmax(120px, .9fr) minmax(150px, 1fr) minmax(150px, 1fr) 112px; gap: 14px; align-items: center; }
+.lastc { font-size: 13px; display: grid; gap: 2px; }
+.lastc .t { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.lastc .bad { color: var(--red); font-weight: 600; }
+.lastc .ok { color: var(--green); font-weight: 600; }
+.carry { background: var(--red-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; display: grid; gap: 2px; }
+.carry.ok { background: var(--green-soft); }
+.carry b { color: var(--red); }
+.carry.ok b { color: var(--green); }
 .row.s-behind, .row.s-atrisk { border-left: 4px solid var(--amber); }
 .row.s-missed { border-left: 4px solid var(--red); }
 .row.s-done { border-left: 4px solid var(--green); }
-@media (max-width: 960px) { .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .row .who { grid-column: 1 / -1; } .row .st { grid-column: 1 / -1; justify-self: start; } }
+@media (max-width: 1020px) { .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .row .who { grid-column: 1 / -1; } .row .st { grid-column: 1 / -1; justify-self: start; } }
 @media (max-width: 480px) { .row { grid-template-columns: minmax(0, 1fr); } }
 .who { min-width: 0; display: grid; gap: 2px; }
 .cname { font-weight: 600; color: var(--ink); background: none; border: none; padding: 0; text-align: left; overflow-wrap: anywhere; font-size: 15px; }
@@ -255,6 +263,24 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     else status = "ontrack";
     return { ...cy, key: k, path, reels, posts, tr, tp, tgt, done, pct, daysLeft, status, over, notStarted: !!c.startDate && c.startDate >= cy.renew };
   }
+  // Work left undone in the cycle before the one on screen. It is shown separately and never added to the new cycle.
+  function lastCycle(c) {
+    const d = cycleData(c, S.offset - 1);
+    if (d.notStarted || !d.tgt) return null;
+    return { d, reels: Math.max(0, d.tr - d.reels), posts: Math.max(0, d.tp - d.posts) };
+  }
+  function pendingText(lc) {
+    const parts = [];
+    if (lc.reels) parts.push(lc.reels + (lc.reels === 1 ? " reel" : " reels"));
+    if (lc.posts) parts.push(lc.posts + (lc.posts === 1 ? " post" : " posts"));
+    return parts.join(" · ");
+  }
+  function lastCell(c) {
+    const lc = lastCycle(c);
+    if (!lc) return `<div class="lastc"><span class="t">Last cycle</span><span class="meta">—</span></div>`;
+    const txt = pendingText(lc);
+    return `<div class="lastc"><span class="t">Last cycle</span>${txt ? `<span class="bad">${txt} pending</span>` : `<span class="ok">All done</span>`}<span class="meta">${fmt(lc.d.start)} → ${fmt(lc.d.renew)}</span></div>`;
+  }
   const statusText = (d) => ({ done: "All done", missed: "Missed", atrisk: "Renews in " + d.daysLeft + (d.daysLeft === 1 ? " day" : " days"), behind: "Behind", ontrack: "On track", none: "No targets", paused: "Paused" }[d.status]);
   const offsetLabel = () => S.offset === 0 ? "Current cycle" : S.offset === -1 ? "Previous cycle" : Math.abs(S.offset) + " cycles ago";
 
@@ -339,6 +365,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const rowsData = active.map((c) => ({ c, d: cycleData(c, S.offset) })).filter((x) => !x.d.notStarted);
     // summary (all clients, regardless of filter)
     let tr = 0, dr = 0, tp = 0, dp = 0, done = 0, attention = 0;
+    let pr = 0, pp = 0;
+    rowsData.forEach(({ c }) => { const lc = lastCycle(c); if (lc) { pr += lc.reels; pp += lc.posts; } });
     rowsData.forEach(({ d }) => { tr += d.tr; tp += d.tp; dr += Math.min(d.reels, d.tr); dp += Math.min(d.posts, d.tp); if (d.status === "done") done++; if (["behind", "atrisk", "missed"].includes(d.status)) attention++; });
     // member cards
     const mstat = (filterFn) => { let r = 0, rt = 0, p = 0, pt = 0, n = 0, att = 0; rowsData.filter(filterFn).forEach(({ d }) => { n++; r += Math.min(d.reels, d.tr); rt += d.tr; p += Math.min(d.posts, d.tp); pt += d.tp; if (["behind", "atrisk", "missed"].includes(d.status)) att++; }); return { r, rt, p, pt, n, att }; };
@@ -375,7 +403,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <div class="tile reel"><span class="lbl">Reels posted</span><span class="val">${dr}<small> / ${tr}</small></span><span class="sub">${tr ? Math.round((dr / tr) * 100) : 0}% of target</span></div>
         <div class="tile post"><span class="lbl">Posts published</span><span class="val">${dp}<small> / ${tp}</small></span><span class="sub">${tp ? Math.round((dp / tp) * 100) : 0}% of target</span></div>
         <div class="tile ${attention ? "warn" : ""}"><span class="lbl">Need attention</span><span class="val">${attention}</span><span class="sub">Behind, renewing soon or missed</span></div>
-        <div class="tile"><span class="lbl">Team</span><span class="val">${S.team.length}</span><span class="sub">${S.clients.filter((c) => c.active !== false).length} active clients</span></div>
+        <div class="tile ${pr + pp ? "warn" : ""}"><span class="lbl">Pending from last cycle</span><span class="val">${pr + pp}</span><span class="sub">${pr} reels · ${pp} posts not done</span></div>
       </section>
       <section><h2>Team <small>Pick a person to see only their clients</small></h2><div class="members">${cards}</div></section>
       <section>
@@ -401,6 +429,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return `<div class="row s-${d.status}">
       <div class="who"><button class="cname" data-act="client" data-c="${c.id}">${esc(c.name)}</button><span class="meta">${S.member === "all" ? "" : esc(m ? m.name : "Unassigned") + " · "}Renews on the ${ord(Number(c.renewalDay) || 1)}</span></div>
       <div class="when"><b>${fmt(d.start)} → ${fmt(d.renew)}</b><span class="meta">${d.over ? "Cycle ended" : d.daysLeft === 0 ? "Renews today" : d.daysLeft + (d.daysLeft === 1 ? " day" : " days") + " left"}</span></div>
+      ${lastCell(c)}
       ${counter(c, d, "reels")}
       ${counter(c, d, "posts")}
       <div class="st"><span class="pill p-${d.status}">${statusText(d)}</span></div>
@@ -481,10 +510,12 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const mine = S.clients.filter((c) => c.memberId === me.id && (c.active !== false || S.offset !== 0))
       .map((c) => ({ c, d: cycleData(c, S.offset) })).filter((x) => !x.d.notStarted)
       .sort((a, b) => (a.d.renew < b.d.renew ? -1 : a.d.renew > b.d.renew ? 1 : 0));
-    let rl = 0, pl = 0, behind = 0;
+    let rl = 0, pl = 0, behind = 0, lr = 0, lp = 0;
+    mine.forEach(({ c }) => { const lc = lastCycle(c); if (lc) { lr += lc.reels; lp += lc.posts; } });
     mine.forEach(({ d }) => { rl += Math.max(0, d.tr - d.reels); pl += Math.max(0, d.tp - d.posts); if (["behind", "atrisk", "missed"].includes(d.status)) behind++; });
     const next = mine.find(({ d }) => d.status !== "done" && !d.over);
     const cards = mine.map(({ c, d }) => `<article class="wcard s-${d.status}">
+      ${(() => { const lc = lastCycle(c); if (!lc) return ""; const txt = pendingText(lc); return `<div class="carry ${txt ? "" : "ok"}"><span>Last cycle (${fmt(lc.d.start)} → ${fmt(lc.d.renew)}): ${txt ? `<b>${txt} pending</b>` : "<b>all done</b>"}</span>${txt ? `<span class="meta">Kept separate. This cycle starts from 0.</span>` : ""}</div>`; })()}
       <div class="wtop"><div class="who"><b class="wname">${esc(c.name)}</b><span class="meta">${fmt(d.start)} → ${fmt(d.renew)} · ${d.over ? "cycle ended" : d.daysLeft === 0 ? "renews today" : `finish by ${fmt(d.renew)}, ${d.daysLeft} ${d.daysLeft === 1 ? "day" : "days"} left`}</span></div><span class="pill p-${d.status}">${statusText(d)}</span></div>
       ${bigCounter(c, d, "reels")}
       ${bigCounter(c, d, "posts")}
@@ -494,10 +525,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <div class="bar"><h1 style="display:flex;align-items:center;gap:10px">${avatar(me)} ${esc(me.name)}'s clients</h1>${cycSwitch()}${S.isAdmin || waiting ? `<button class="btn" data-act="change-me">${S.isAdmin ? "Switch person" : "Not " + esc(me.name) + "?"}</button>` : ""}</div>
       ${staleNote()}
       ${waiting ? `<div class="banner"><p><b>Waiting for approval.</b> The owner needs to approve that this account is ${esc(me.name)}. You'll be able to update counts as soon as they do.</p></div>` : ""}
-      <section class="strip strip4" aria-label="Your summary">
+      <section class="strip" aria-label="Your summary">
         <div class="tile reel"><span class="lbl">Reels left</span><span class="val">${rl}</span><span class="sub">across ${mine.length} ${mine.length === 1 ? "client" : "clients"}</span></div>
         <div class="tile post"><span class="lbl">Posts left</span><span class="val">${pl}</span><span class="sub">across ${mine.length} ${mine.length === 1 ? "client" : "clients"}</span></div>
         <div class="tile ${behind ? "warn" : ""}"><span class="lbl">Need attention</span><span class="val">${behind}</span><span class="sub">Behind, renewing soon or missed</span></div>
+        <div class="tile ${lr + lp ? "warn" : ""}"><span class="lbl">Pending from last cycle</span><span class="val">${lr + lp}</span><span class="sub">${lr} reels · ${lp} posts not done</span></div>
         <div class="tile"><span class="lbl">Next deadline</span><span class="val" style="font-size:20px">${next ? fmt(next.d.renew) : "—"}</span><span class="sub">${next ? esc(next.c.name) : "Nothing pending"}</span></div>
       </section>
       <p class="notice">Tap <b>+</b> each time a reel or post goes live, or type the total. The small mark on each bar shows where you should be by today.</p>
@@ -687,6 +719,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   });
 
   // ---------- boot ----------
+  let shownDay = today();
+  const dayCheck = () => { if (today() !== shownDay) { shownDay = today(); Object.keys(pending).length || render(); } };
+  setInterval(dayCheck, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) dayCheck(); });
+  window.addEventListener("focus", dayCheck);
   render();
   (async () => {
     const cl = window.claude;
