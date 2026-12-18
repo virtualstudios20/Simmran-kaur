@@ -82,6 +82,9 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .ghead b { font-family: var(--f-display); font-size: 15px; }
 .ghead span { color: var(--muted); font-size: 13px; }
 .row { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; grid-template-columns: minmax(150px, 1.3fr) minmax(120px, .9fr) minmax(120px, .9fr) minmax(150px, 1fr) minmax(150px, 1fr) 112px; gap: 14px; align-items: center; }
+.act { display: grid; gap: 1px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.act b { color: var(--ink); font-weight: 600; }
+.act .stale, .act .stale b { color: var(--amber); }
 .lastc { font-size: 13px; display: grid; gap: 2px; }
 .lastc .t { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
 .lastc .bad { color: var(--red); font-weight: 600; }
@@ -335,6 +338,29 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   const head = (t) => `<header><h3>${esc(t)}</h3><button class="iconbtn" data-act="close" aria-label="Close">×</button></header>`;
 
   // ---------- views ----------
+  // When each team member last updated counts, and last opened the app.
+  function activity(m) {
+    if (!m || !m.accountId) return null;
+    let upd = "";
+    const w = S.work[m.accountId] || {};
+    for (const k in w) { const u = w[k].updatedAt || ""; if (u > upd) upd = u; }
+    return { upd, seen: (S.claims[m.accountId] || {}).lastSeen || "" };
+  }
+  function whenText(ts) {
+    const d = new Date(ts); if (isNaN(d)) return null;
+    const days = daysBetween(iso(d), today());
+    const time = d.toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true });
+    const label = days <= 0 ? "Today, " + time : days === 1 ? "Yesterday, " + time : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + ", " + time + " (" + days + " days ago)";
+    return { label, days };
+  }
+  function activityHtml(m) {
+    if (!S.isAdmin || !m) return "";
+    const a = activity(m);
+    if (!a) return `<div class="act"><span class="meta">Activity shows once their account is linked</span></div>`;
+    const u = a.upd && whenText(a.upd), v = a.seen && whenText(a.seen);
+    const stale = !u || u.days >= 3;
+    return `<div class="act"><span class="${stale ? "stale" : ""}">Last update: <b>${u ? u.label : "Never"}</b></span><span>Last opened: <b>${v ? v.label : "Not recorded yet"}</b></span></div>`;
+  }
   function claimsBanner() {
     if (!S.isAdmin) return "";
     const list = Object.entries(S.claims).filter(([acct, c]) => { const m = S.team.find((x) => x.id === c.memberId); return m && m.accountId !== acct; });
@@ -370,13 +396,13 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     rowsData.forEach(({ d }) => { tr += d.tr; tp += d.tp; dr += Math.min(d.reels, d.tr); dp += Math.min(d.posts, d.tp); if (d.status === "done") done++; if (["behind", "atrisk", "missed"].includes(d.status)) attention++; });
     // member cards
     const mstat = (filterFn) => { let r = 0, rt = 0, p = 0, pt = 0, n = 0, att = 0; rowsData.filter(filterFn).forEach(({ d }) => { n++; r += Math.min(d.reels, d.tr); rt += d.tr; p += Math.min(d.posts, d.tp); pt += d.tp; if (["behind", "atrisk", "missed"].includes(d.status)) att++; }); return { r, rt, p, pt, n, att }; };
-    const mcard = (id, label, av, st) => `<button class="mcard" data-act="filter" data-m="${id}" aria-pressed="${S.member === id}">
+    const mcard = (id, label, av, st, extra) => `<button class="mcard" data-act="filter" data-m="${id}" aria-pressed="${S.member === id}">
       <div class="mhead">${av}<b>${esc(label)}</b></div>
       <div class="mstats"><span>${st.n} ${st.n === 1 ? "client" : "clients"}</span><span class="r">${st.r}/${st.rt} reels</span><span class="p">${st.p}/${st.pt} posts</span></div>
-      <div class="meta">${st.att ? `<span style="color:var(--amber);font-weight:600">${st.att} need attention</span>` : st.n ? "Everyone on track" : "No clients yet"}</div></button>`;
+      <div class="meta">${st.att ? `<span style="color:var(--amber);font-weight:600">${st.att} need attention</span>` : st.n ? "Everyone on track" : "No clients yet"}</div>${extra || ""}</button>`;
     const unassigned = rowsData.some(({ c }) => !memberOf(c));
     const cards = mcard("all", "Whole team", `<span class="av" style="background:var(--accent);color:var(--accent-ink)" aria-hidden="true">★</span>`, mstat(() => true))
-      + S.team.map((m) => mcard(m.id, m.name, avatar(m), mstat(({ c }) => c.memberId === m.id))).join("")
+      + S.team.map((m) => mcard(m.id, m.name, avatar(m), mstat(({ c }) => c.memberId === m.id), activityHtml(m))).join("")
       + (unassigned ? mcard("none", "Unassigned", avatar(null), mstat(({ c }) => !memberOf(c))) : "");
 
     // filtered list
@@ -439,7 +465,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   function viewTeam() {
     const memberRows = S.team.map((m) => {
       const n = S.clients.filter((c) => c.memberId === m.id).length;
-      return `<div class="titem">${avatar(m)}<div class="nm"><b>${esc(m.name)}</b><div class="meta">${esc(m.role || "")}${m.role ? " · " : ""}${n} ${n === 1 ? "client" : "clients"} · ${m.accountId ? '<span style="color:var(--green);font-weight:600">Account linked</span>' : "Account not linked"}</div></div><span data-admin><button class="btn sm" data-act="edit-member" data-m="${m.id}">Edit</button></span></div>`;
+      return `<div class="titem">${avatar(m)}<div class="nm"><b>${esc(m.name)}</b><div class="meta">${esc(m.role || "")}${m.role ? " · " : ""}${n} ${n === 1 ? "client" : "clients"} · ${m.accountId ? '<span style="color:var(--green);font-weight:600">Account linked</span>' : "Account not linked"}</div>${activityHtml(m)}</div><span data-admin><button class="btn sm" data-act="edit-member" data-m="${m.id}">Edit</button></span></div>`;
     }).join("");
     const clients = [...S.clients].sort((a, b) => String((memberOf(a) || {}).name || "~").localeCompare(String((memberOf(b) || {}).name || "~")) || String(a.name).localeCompare(String(b.name)));
     const crow = (c) => { const m = memberOf(c); return `<tr>
@@ -627,6 +653,14 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       }
     });
   }
+  let seenSent = false, claimConfirmed = false, teamConfirmed = false;
+  function trySeen() {
+    const c = S.claims[S.myId];
+    if (S.isAdmin || seenSent || !c || !claimConfirmed || !teamConfirmed || !myMember()) return;
+    seenSent = true;
+    const last = Date.parse(c.lastSeen || "") || 0;
+    if (Date.now() - last > 30 * 60000) db.doc("work/" + S.myId).update({ lastSeen: new Date().toISOString() }).catch(() => {});
+  }
   async function approveClaim(acct, mid) {
     for (const m of S.team) if (m.accountId === acct && m.id !== mid) { const d = { ...m }; delete d.id; delete d.accountId; await save("team/" + m.id, d); }
     const m = S.team.find((x) => x.id === mid); if (!m) return;
@@ -737,9 +771,15 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const ok = (snap, which) => { if (which) got[which] = true; if (got.team && got.clients) S.loaded = true; if (!snap.metadata.fromCache && !S.confirmed) { S.confirmed = true; S.stale = false; clearTimeout(timer); } };
     const fail = () => { clearTimeout(timer); S.stale = true; S.loaded = true; render(); };
     const withId = (d) => { const x = { ...d.data() }; x.id = d.id; return x; };
-    db.collection("team").onSnapshot((s) => { S.team = s.docs.map(withId).sort((a, b) => String(a.name).localeCompare(String(b.name))); ok(s, "team"); syncWorkSubs(); const ids = S.team.map((m) => m.accountId).filter((a) => a && !(a in S.names)); if (ids.length && S.isAdmin) loadNames(ids); render(); }, fail);
+    db.collection("team").onSnapshot((s) => { S.team = s.docs.map(withId).sort((a, b) => String(a.name).localeCompare(String(b.name))); ok(s, "team"); if (!s.metadata.fromCache) { teamConfirmed = true; trySeen(); } syncWorkSubs(); const ids = S.team.map((m) => m.accountId).filter((a) => a && !(a in S.names)); if (ids.length && S.isAdmin) loadNames(ids); render(); }, fail);
     if (S.isAdmin) db.collection("work").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => { const x = d.data(); if (x && x.memberId) m[d.id] = x; }); S.claims = m; render(); }, () => {});
-    else if (S.myId) db.doc("work/" + S.myId).onSnapshot((d) => { S.claims = d.exists && d.data().memberId ? { [S.myId]: d.data() } : {}; render(); }, () => {});
+    else if (S.myId) {
+      db.doc("work/" + S.myId).onSnapshot((d) => {
+        S.claims = d.exists && d.data().memberId ? { [S.myId]: d.data() } : {};
+        if (!d.metadata.fromCache) claimConfirmed = true;
+        trySeen(); render();
+      }, () => {});
+    }
     db.collection("clients").onSnapshot((s) => { S.clients = s.docs.map(withId); ok(s, "clients"); render(); }, fail);
     db.collection("cycles").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.cycles = m; ok(s); render(); }, fail);
   })();
