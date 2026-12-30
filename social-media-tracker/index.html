@@ -134,6 +134,18 @@ td.acts { text-align: right; white-space: nowrap; }
 td.acts .btn + .btn { margin-left: 6px; }
 .banner { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .banner p { margin: 0; flex: 1; min-width: 220px; }
+.p-paid { color: var(--green); background: var(--green-soft); }
+.p-late { color: var(--amber); background: var(--amber-soft); }
+.p-unpaid { color: var(--red); background: var(--red-soft); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: var(--surface); color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ptable td { white-space: nowrap; }
+.ptable td.wrap { white-space: normal; min-width: 150px; }
+.money { font-variant-numeric: tabular-nums; font-weight: 600; }
+.xlist { display: grid; gap: 6px; }
+.xitem { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.xitem .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .team-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 @media (max-width: 860px) { .team-grid { grid-template-columns: minmax(0, 1fr); } }
 .tlist { display: grid; }
@@ -192,6 +204,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   <nav class="tabs" aria-label="Sections">
     <a href="#tracker" data-tab="tracker" data-admin>Tracker</a>
     <a href="#team" data-tab="team" data-admin>Team &amp; clients</a>
+    <a href="#payments" data-tab="payments" data-admin>Payments</a>
     <a href="#my-work" data-tab="my-work">Team view</a>
   </nav>
 </div></header>
@@ -206,7 +219,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   "use strict";
   const S = {
     team: [], clients: [], cycles: {},
-    loaded: false, confirmed: false, stale: false, noDb: false, canCount: true, isAdmin: false, me: "", myId: null, claims: {}, work: {}, names: {},
+    loaded: false, confirmed: false, stale: false, noDb: false, fees: {}, pays: {}, extras: [], payFilter: "all", paySearch: "", canCount: true, isAdmin: false, me: "", myId: null, claims: {}, work: {}, names: {},
     offset: 0, member: "all", search: "", sort: "renewal",
   };
   try { const m = localStorage.getItem("smt-member"); if (m) S.member = m; S.me = localStorage.getItem("smt-me") || ""; } catch (e) {}
@@ -562,13 +575,144 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       ${mine.length ? `<div class="wgrid">${cards}</div>` : `<div class="panel"><div class="empty"><strong>No clients assigned to you</strong>Ask the owner to assign your clients to you.</div></div>`}`;
   }
 
+  // ---------- payments (owner only) ----------
+  const inr = (n) => { try { return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n || 0); } catch (e) { return "₹" + Math.round(n || 0); } };
+  const feeOf = (c) => Number((S.fees[c.id] || {}).fee) || 0;
+  function payInfo(c, offset) {
+    const cy = cycleFor(c, offset), pay = S.pays[c.id + "_" + cy.start] || null, t = today();
+    let status, late = 0, label;
+    if (pay && pay.paidOn) {
+      late = Math.max(0, daysBetween(cy.start, pay.paidOn));
+      status = late ? "late" : "paid";
+      label = late ? "Paid " + late + (late === 1 ? " day" : " days") + " late" : "Paid on time";
+    } else {
+      const od = daysBetween(cy.start, t);
+      status = "unpaid";
+      label = od <= 0 ? "Due today" : "Not received · " + od + (od === 1 ? " day" : " days") + " overdue";
+    }
+    const extras = S.extras.filter((x) => x.clientId === c.id && x.date >= cy.start && x.date < cy.renew);
+    return { ...cy, pay, status, late, label, extras, extrasTotal: extras.reduce((a, x) => a + (Number(x.amount) || 0), 0) };
+  }
+  function viewPayments() {
+    const list = S.clients.filter((c) => c.active !== false && !(c.startDate && c.startDate >= cycleFor(c, S.offset).renew)).map((c) => ({ c, p: payInfo(c, S.offset) }));
+    let recv = 0, recvAmt = 0, pend = 0, pendAmt = 0, late = 0, xAmt = 0, xN = 0;
+    list.forEach(({ c, p }) => {
+      if (p.status === "unpaid") { pend++; pendAmt += feeOf(c); } else { recv++; recvAmt += Number(p.pay.amount) || 0; if (p.status === "late") late++; }
+      xAmt += p.extrasTotal; xN += p.extras.length;
+    });
+    const q = S.paySearch.trim().toLowerCase();
+    let rows = list.filter(({ p }) => S.payFilter === "all" || (S.payFilter === "unpaid" ? p.status === "unpaid" : p.status !== "unpaid"));
+    if (q) rows = rows.filter(({ c }) => String(c.name).toLowerCase().includes(q));
+    rows.sort((a, b) => (a.p.start < b.p.start ? -1 : a.p.start > b.p.start ? 1 : String(a.c.name).localeCompare(String(b.c.name))));
+    const chip = (id, label) => `<button class="chip" data-act="payfilter" data-v="${id}" aria-pressed="${S.payFilter === id}">${label}</button>`;
+    const tr = rows.map(({ c, p }) => `<tr>
+      <td class="wrap"><button class="cname" data-act="payhist" data-c="${c.id}">${esc(c.name)}</button><div class="meta">${esc((memberOf(c) || {}).name || "Unassigned")}</div></td>
+      <td><b>${fmtY(p.start)}</b><div class="meta">Next: ${fmt(p.renew)}</div></td>
+      <td class="money">${feeOf(c) ? inr(feeOf(c)) : '<span class="meta">—</span>'}</td>
+      <td>${p.pay ? `<b>${fmtY(p.pay.paidOn)}</b><div class="meta">${inr(p.pay.amount)}${p.pay.note ? " · " + esc(p.pay.note) : ""}</div>` : '<span class="meta">Not received</span>'}</td>
+      <td><span class="pill p-${p.status}">${p.label}</span></td>
+      <td>${p.extras.length ? `<span class="money">${inr(p.extrasTotal)}</span><div class="meta">${p.extras.map((x) => esc(x.type)).join(", ")}</div>` : '<span class="meta">—</span>'}</td>
+      <td class="acts"><button class="btn sm ${p.pay ? "" : "primary"}" data-act="paycycle" data-c="${c.id}">${p.pay ? "Edit" : "Record payment"}</button><button class="btn sm" data-act="extras" data-c="${c.id}">+ Extra</button></td>
+    </tr>`).join("");
+    return `
+      <div class="bar"><h1>Payments</h1>${cycSwitch()}</div>
+      ${staleNote()}
+      <p class="notice">Each client's payment is due on their renewal date. Record the date the money actually came in, and add extra payments such as ad campaigns and shoots. Only you can see this page.</p>
+      <section class="strip" aria-label="Payment summary">
+        <div class="tile"><span class="lbl">Received</span><span class="val">${recv}<small> / ${list.length}</small></span><span class="sub">${inr(recvAmt)} this cycle</span></div>
+        <div class="tile ${pend ? "warn" : ""}"><span class="lbl">Not received yet</span><span class="val">${pend}</span><span class="sub">${pendAmt ? inr(pendAmt) + " expected" : "Add monthly fees to see amounts"}</span></div>
+        <div class="tile"><span class="lbl">Paid late</span><span class="val">${late}</span><span class="sub">after their renewal date</span></div>
+        <div class="tile"><span class="lbl">Extra payments</span><span class="val" style="font-size:20px">${inr(xAmt)}</span><span class="sub">${xN} ad campaigns, shoots and others</span></div>
+        <div class="tile"><span class="lbl">Total in</span><span class="val" style="font-size:20px">${inr(recvAmt + xAmt)}</span><span class="sub">fees + extras this cycle</span></div>
+      </section>
+      <div class="filters">
+        <div class="chips">${chip("all", "All")}${chip("unpaid", "Not received")}${chip("paid", "Received")}</div>
+        <input id="pq" type="search" placeholder="Search clients" value="${esc(S.paySearch)}" aria-label="Search clients">
+      </div>
+      <div class="panel">${rows.length ? `<div class="scroll"><table class="ptable"><thead><tr><th>Client</th><th>Renewal date</th><th>Fee</th><th>Payment received</th><th>Status</th><th>Extras this cycle</th><th></th></tr></thead><tbody>${tr}</tbody></table></div>` : `<div class="empty"><strong>No clients here</strong>${q ? "No client matches that search." : "Nothing in this list for this cycle."}</div>`}</div>`;
+  }
+  function payForm(cid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c) return;
+    const p = payInfo(c, S.offset), ex = p.pay;
+    const path = "pays/" + c.id + "_" + p.start;
+    openModal(`${head("Payment · " + c.name)}
+      <form id="pform"><div class="body">
+        <p class="meta" style="margin:0">Renewal date: <b style="color:var(--ink)">${fmtY(p.start)}</b> (cycle ${fmt(p.start)} → ${fmt(p.renew)})</p>
+        <div class="grid2">
+          <label class="f">Date payment received<input id="p-date" type="date" required value="${esc(ex ? ex.paidOn : today())}"></label>
+          <label class="f">Amount (₹)<input id="p-amt" type="number" min="0" step="1" value="${esc(ex ? ex.amount : feeOf(c) || "")}"></label>
+        </div>
+        <span class="hint" id="p-late"></span>
+        <label class="f">Note<input id="p-note" placeholder="UPI ref, bank transfer, invoice no…" value="${esc(ex ? ex.note || "" : "")}"></label>
+        <label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="p-fee" ${feeOf(c) ? "" : "checked"}> Save this amount as ${esc(c.name)}'s monthly fee</label>
+      </div>
+      <footer>${ex ? `<button type="button" class="btn danger left" id="p-del">Remove payment</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">Save payment</button></footer></form>`, () => {
+      const lateHint = () => { const v = $("#p-date").value; if (!v) return; const d = daysBetween(p.start, v); $("#p-late").textContent = d > 0 ? `That's ${d} ${d === 1 ? "day" : "days"} after the renewal date.` : d < 0 ? `That's ${-d} ${d === -1 ? "day" : "days"} before the renewal date.` : "Paid on the renewal date."; };
+      $("#p-date").addEventListener("input", lateHint); lateHint();
+      $("#pform").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const amount = Math.max(0, parseInt($("#p-amt").value, 10) || 0);
+        const data = { clientId: c.id, cycleStart: p.start, renewDate: p.start, paidOn: $("#p-date").value, amount, note: $("#p-note").value.trim() };
+        if (!data.paidOn) return;
+        if (await save(path, data)) {
+          if ($("#p-fee").checked && amount && amount !== feeOf(c)) await save("fees/" + c.id, { fee: amount });
+          closeModal(); toast("Payment saved");
+        }
+      });
+      if (ex) $("#p-del").addEventListener("click", async () => { if (await remove(path)) { closeModal(); toast("Payment removed"); } });
+    });
+  }
+  function extrasModal(cid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c) return;
+    const items = S.extras.filter((x) => x.clientId === cid).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const total = items.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    openModal(`${head("Extra payments · " + c.name)}
+      <form id="xform"><div class="body">
+        <div class="grid2">
+          <label class="f">Type<select id="x-type"><option>Ad campaign</option><option>Shoot</option><option>Other</option></select></label>
+          <label class="f">Amount (₹)<input id="x-amt" type="number" min="0" step="1" required></label>
+        </div>
+        <div class="grid2">
+          <label class="f">Date received<input id="x-date" type="date" required value="${today()}"></label>
+          <label class="f">Note<input id="x-note" placeholder="e.g. Meta ads Dec, product shoot"></label>
+        </div>
+        <div><button class="btn primary" type="submit">Add payment</button></div>
+        <h2 style="margin:6px 0 0">All extra payments <small>${items.length} · ${inr(total)}</small></h2>
+        <div class="xlist">${items.length ? items.map((x) => `<div class="xitem"><div class="grow"><b>${esc(x.type)}</b> · <span class="money">${inr(x.amount)}</span><div class="meta">${fmtY(x.date)}${x.note ? " · " + esc(x.note) : ""}</div></div><button type="button" class="btn sm danger" data-act="xdel" data-x="${esc(x.id)}" data-c="${c.id}">Delete</button></div>`).join("") : '<span class="meta">No extra payments yet.</span>'}</div>
+      </div>
+      <footer><button type="button" class="btn" data-act="close">Done</button></footer></form>`, () => {
+      $("#xform").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const data = { clientId: c.id, type: $("#x-type").value, amount: Math.max(0, parseInt($("#x-amt").value, 10) || 0), date: $("#x-date").value, note: $("#x-note").value.trim() };
+        if (!data.amount || !data.date) return;
+        if (await save("extras/" + uid("x"), data)) { toast("Extra payment added"); setTimeout(() => extrasModal(cid), 300); }
+      });
+    });
+  }
+  function payHistory(cid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c) return;
+    const rows = [];
+    for (let i = 0; i > -12; i--) { const cy = cycleFor(c, i); if (c.startDate && c.startDate >= cy.renew) break; rows.push(payInfo(c, i)); }
+    const items = S.extras.filter((x) => x.clientId === cid).sort((a, b) => (a.date < b.date ? 1 : -1));
+    openModal(`${head("Payment history · " + c.name)}
+      <div class="body">
+        <div class="meta">Renews on the ${ord(Number(c.renewalDay) || 1)} · Monthly fee ${feeOf(c) ? inr(feeOf(c)) : "not set"}</div>
+        <div class="panel"><div class="scroll"><table><thead><tr><th>Renewal date</th><th>Paid on</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+          ${rows.map((p) => `<tr><td>${fmtY(p.start)}</td><td>${p.pay ? fmtY(p.pay.paidOn) : "—"}</td><td class="money">${p.pay ? inr(p.pay.amount) : "—"}</td><td><span class="pill p-${p.status}">${p.label}</span></td></tr>`).join("")}
+        </tbody></table></div></div>
+        <h2 style="margin:6px 0 0">Extra payments <small>${items.length} · ${inr(items.reduce((a, x) => a + (Number(x.amount) || 0), 0))}</small></h2>
+        <div class="xlist">${items.length ? items.map((x) => `<div class="xitem"><div class="grow"><b>${esc(x.type)}</b> · <span class="money">${inr(x.amount)}</span><div class="meta">${fmtY(x.date)}${x.note ? " · " + esc(x.note) : ""}</div></div></div>`).join("") : '<span class="meta">None yet.</span>'}</div>
+      </div>
+      <footer><button class="btn" data-act="extras" data-c="${c.id}">+ Extra payment</button><button class="btn" data-act="close">Close</button></footer>`);
+  }
+
   function render() {
     const main = $("#main");
     document.body.classList.toggle("readonly", !(S.isAdmin || myMember()));
     document.body.classList.toggle("notadmin", !S.isAdmin);
     let r = (location.hash || (S.isAdmin ? "#tracker" : "#my-work")).slice(1);
     if (!S.isAdmin && S.loaded) r = "my-work";
-    const tab = r === "team" ? "team" : r === "my-work" ? "my-work" : "tracker";
+    const tab = r === "team" ? "team" : r === "my-work" ? "my-work" : r === "payments" ? "payments" : "tracker";
     document.querySelectorAll("nav.tabs a").forEach((a) => { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     if (S.noDb) { main.innerHTML = `<div class="panel"><div class="empty"><strong>Sign in to use the tracker</strong>Open this page while signed in to claude.ai so your team's work can be saved.</div></div>`; return; }
     if (!S.loaded) { main.innerHTML = `<div class="empty"><strong>${S.stale ? "Can't reach your saved data yet" : "Loading your team…"}</strong>Team members, their clients and this cycle's reels and posts will appear here.</div>`; return; }
@@ -576,7 +720,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const ae = document.activeElement, focusId = ae && main.contains(ae) && ae.id;
     const typed = focusId && ae.tagName === "INPUT" ? ae.value : null;
     const sel = focusId === "q" ? [ae.selectionStart, ae.selectionEnd] : null;
-    main.innerHTML = tab === "team" ? viewTeam() : tab === "my-work" ? viewMyWork() : viewTracker();
+    main.innerHTML = tab === "team" ? viewTeam() : tab === "my-work" ? viewMyWork() : tab === "payments" ? viewPayments() : viewTracker();
     if (focusId) { const el = document.getElementById(focusId); if (el) { if (typed !== null) el.value = typed; el.focus(); if (sel) { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) {} } } }
   }
   window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
@@ -628,6 +772,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           <label class="f">Posts per month<input id="c-posts" type="number" min="0" required value="${esc(c.posts)}"></label>
         </div>
         <span class="hint" id="c-hint"></span>
+        <label class="f">Monthly fee (₹)<input id="c-fee" type="number" min="0" step="1" placeholder="Optional" value="${esc(isNew ? "" : (S.fees[c.id] || {}).fee || "")}"><span class="hint">Only you can see this. Used as the default amount when you record a payment.</span></label>
         <label class="f">Notes<textarea id="c-notes" placeholder="Platforms, posting days, brand guidelines…">${esc(c.notes)}</textarea></label>
         <div id="c-confirm" hidden class="banner" style="border-color:var(--red);background:var(--red-soft)"><p>Delete ${esc(c.name)} and all its cycle history? This can't be undone. To stop tracking but keep history, use Pause instead.</p><button type="button" class="btn danger" id="c-del-yes">Delete</button></div>
       </div>
@@ -644,7 +789,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           startDate: isNew ? cycleFor({ renewalDay: parseInt($("#c-day").value, 10) || 1 }, 0).start : (c.startDate || ""),
         };
         if (!data.name) return;
-        if (await save("clients/" + (isNew ? uid("c") : c.id), data)) { closeModal(); toast(isNew ? "Client added" : "Saved"); }
+        const cid = isNew ? uid("c") : c.id, fee = Math.max(0, parseInt($("#c-fee").value, 10) || 0);
+        if (await save("clients/" + cid, data)) {
+          if (fee !== (Number((S.fees[cid] || {}).fee) || 0)) await save("fees/" + cid, { fee });
+          closeModal(); toast(isNew ? "Client added" : "Saved");
+        }
       });
       if (!isNew) {
         $("#c-del").addEventListener("click", () => { $("#c-confirm").hidden = false; });
@@ -739,6 +888,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         S.me = ""; try { localStorage.removeItem("smt-me"); } catch (err) {} render(); break;
       case "client": clientModal(b.dataset.c); break;
       case "new-client": clientForm(null); break;
+      case "payfilter": S.payFilter = b.dataset.v; render(); break;
+      case "paycycle": payForm(b.dataset.c); break;
+      case "extras": extrasModal(b.dataset.c); break;
+      case "payhist": payHistory(b.dataset.c); break;
+      case "xdel": remove("extras/" + b.dataset.x).then((ok) => { if (ok) { toast("Deleted"); setTimeout(() => extrasModal(b.dataset.c), 300); } }); break;
       case "edit-client": clientForm(S.clients.find((x) => x.id === b.dataset.c)); break;
       case "new-member": memberForm(null); break;
       case "edit-member": memberForm(S.team.find((x) => x.id === b.dataset.m)); break;
@@ -746,7 +900,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       case "clear-examples": b.disabled = true; clearSample(); break;
     }
   });
-  document.addEventListener("input", (e) => { if (e.target.id === "q") { S.search = e.target.value; render(); } });
+  document.addEventListener("input", (e) => { if (e.target.id === "q") { S.search = e.target.value; render(); } if (e.target.id === "pq") { S.paySearch = e.target.value; render(); } });
   document.addEventListener("change", (e) => {
     if (e.target.id === "sort") { S.sort = e.target.value; render(); }
     if (e.target.dataset && e.target.dataset.set) { const v = parseInt(e.target.value, 10); bump(e.target.dataset.c, e.target.dataset.set, isNaN(v) ? 0 : v, true); }
@@ -782,6 +936,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     }
     db.collection("clients").onSnapshot((s) => { S.clients = s.docs.map(withId); ok(s, "clients"); render(); }, fail);
     db.collection("cycles").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.cycles = m; ok(s); render(); }, fail);
+    if (S.isAdmin) {
+      db.collection("fees").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.fees = m; render(); }, () => {});
+      db.collection("pays").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.pays = m; render(); }, () => {});
+      db.collection("extras").onSnapshot((s) => { S.extras = s.docs.map((d) => { const x = { ...d.data() }; x.id = d.id; return x; }); render(); }, () => {});
+    }
   })();
 })();
 </script>
