@@ -486,12 +486,14 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   }
 
   function viewClients() {
-    const list = [...S.clients].sort((a, b) => (a.active === false) - (b.active === false) || String(a.name).localeCompare(String(b.name)));
+    const rday = (c) => (c.startDate ? parse(c.startDate).getDate() : 99);
+    const list = [...S.clients].sort((a, b) => (a.active === false) - (b.active === false) || rday(a) - rday(b) || String(a.name).localeCompare(String(b.name)));
     const rows = list.map((c) => {
       const cs = clientStatus(c), nx = c.active === false ? null : nextUnpaid(c), pr = delivProgress(c, S.month);
       const statusHtml = cs.status === "overdue" ? `<span class="pill p-overdue">${money(cs.owed)} yet to receive</span>` : `<span class="pill p-${cs.status}">${cs.status === "paid" ? "Paid up" : pillText[cs.status]}</span>`;
       return `<tr>
         <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}${advChip(c)}${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
+        <td><b>${c.startDate ? ordinal(rday(c)) : "—"}</b></td>
         <td>${planSelect(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
         <td class="num">${money(c.amount)}</td>
         <td>${nx ? `<b>${fmtDate(nx.due)}</b>${nx.due > today() && (advanceInfo(c) || nx.status !== "overdue") ? "" : ""}` : "—"}${(() => { const a = advanceInfo(c); return a ? `<div class="meta">Paid up to ${a.until.label.split(" – ").pop()}</div>` : ""; })()}</td>
@@ -502,7 +504,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return `
       <div class="bar"><h1>Clients</h1>${monthSwitch()}<button class="btn primary" data-act="new-client" data-write>+ Add client</button></div>
       ${staleNote()}${exampleBanner()}
-      <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th>Billing</th><th class="num">Amount per bill</th><th>Next renewal</th><th>Payment</th><th>Work · ${monthLabel(S.month)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>No clients yet</strong>Add your first client with their billing cycle and monthly deliverables.</div>`}</div>`;
+      <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th>Renewal day</th><th>Billing</th><th class="num">Amount per bill</th><th>Next renewal</th><th>Payment</th><th>Work · ${monthLabel(S.month)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>No clients yet</strong>Add your first client with their billing cycle and monthly deliverables.</div>`}</div>`;
   }
 
   function viewClient(id) {
@@ -701,7 +703,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       }
     });
     S.extras.forEach((x) => { if ((x.date || "").slice(0, 7) === ym) out.push({ c: S.clients.find((y) => y.id === x.clientId), date: x.date, amount: Number(x.amount) || 0, by: x.receivedBy, what: x.type, detail: x.note || "Extra payment" }); });
-    return out.sort((a, b) => (a.date < b.date ? 1 : -1));
+    return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
   function coverOptions(c) {
     const cyc = Number(c.cycle) || 1;
