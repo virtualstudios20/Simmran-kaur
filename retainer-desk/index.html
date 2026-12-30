@@ -50,6 +50,8 @@ main { padding-block: 20px 60px; display: grid; gap: 28px; }
 h2 { font-family: var(--f-display); font-size: 18px; margin: 0 0 10px; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.stats.accts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.tile.muted .val { color: var(--muted); }
 .plan { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
 .plan.adv { background: var(--accent-soft); color: var(--accent); }
 .xitem { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -374,7 +376,17 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         if (isFollow) follow.push(p);
       });
     });
-    Object.values(S.payments).forEach((p) => { if ((p.paidOn || "").slice(0, 7) === ym) collected += Number(p.amount) || 0; });
+    const byWho = {};
+    Object.values(S.payments).forEach((p) => { if ((p.paidOn || "").slice(0, 7) === ym) { collected += Number(p.amount) || 0; const w = p.receivedBy || "Not recorded"; byWho[w] = (byWho[w] || 0) + (Number(p.amount) || 0); } });
+    S.extras.forEach((x) => { if ((x.date || "").slice(0, 7) === ym) { const w = x.receivedBy || "Not recorded"; byWho[w] = (byWho[w] || 0) + (Number(x.amount) || 0); } });
+    const whoLine = "Retainer payments received this month";
+    // Totals per receiving account: this month (retainers + extras) and all time.
+    const acct = {};
+    RECEIVERS.forEach((n) => (acct[n] = { m: 0, mn: 0, all: 0 }));
+    const addTo = (w, amt, date) => { const k = w || "Not recorded"; acct[k] = acct[k] || { m: 0, mn: 0, all: 0 }; acct[k].all += amt; if ((date || "").slice(0, 7) === ym) { acct[k].m += amt; acct[k].mn++; } };
+    Object.values(S.payments).forEach((p) => addTo(p.receivedBy, Number(p.amount) || 0, p.paidOn));
+    S.extras.forEach((x) => addTo(x.receivedBy, Number(x.amount) || 0, x.date));
+    const acctTiles = Object.entries(acct).filter(([k, v]) => RECEIVERS.includes(k) || v.all).map(([k, v]) => `<div class="tile ${RECEIVERS.includes(k) ? "" : "muted"}"><span class="lbl">${RECEIVERS.includes(k) ? esc(k) + "'s account" : "Receiver not recorded"}</span><span class="val">${money(v.m)}</span><span class="sub">${v.mn} ${v.mn === 1 ? "payment" : "payments"} in ${monthLabel(ym)} · ${money(v.all)} all time</span></div>`).join("");
     const monthExtras = S.extras.filter((x) => (x.date || "").slice(0, 7) === ym);
     const extrasAmt = sumAmt(monthExtras);
     follow.sort((a, b) => (a.due < b.due ? -1 : 1));
@@ -395,9 +407,13 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <section class="stats" aria-label="Summary">
         <div class="tile ${overdue ? "alert" : ""}"><span class="lbl">Overdue now</span><span class="val">${money(overdue)}</span><span class="sub">${overdueN ? overdueN + (overdueN === 1 ? " payment" : " payments") + " late" : "Nobody is late"}</span></div>
         <div class="tile"><span class="lbl">Due in next ${remindDays()} days</span><span class="val">${money(soon)}</span><span class="sub">${soonN} ${soonN === 1 ? "payment" : "payments"}</span></div>
-        <div class="tile"><span class="lbl">Collected · ${monthLabel(ym)}</span><span class="val">${money(collected)}</span><span class="sub">Payments received this month</span></div>
+        <div class="tile"><span class="lbl">Collected · ${monthLabel(ym)}</span><span class="val">${money(collected)}</span><span class="sub">${whoLine}</span></div>
         <div class="tile"><span class="lbl">Billed · ${monthLabel(ym)}</span><span class="val">${money(expected)}</span><span class="sub">${expectedPaid} of ${expectedN} invoices paid</span></div>
         <div class="tile"><span class="lbl">Extras · ${monthLabel(ym)}</span><span class="val">${money(extrasAmt)}</span><span class="sub">${monthExtras.length ? monthExtras.length + " ad campaign, shoot or other" : "Ad campaigns, shoots and more"}</span></div>
+      </section>
+      <section>
+        <h2>Received by account <small>Retainers + extra payments in ${monthLong(ym)}</small></h2>
+        <div class="stats accts">${acctTiles}</div>
       </section>
       <section>
         <h2>Payments to follow up <small>Overdue, plus anything due in the next ${remindDays()} days</small></h2>
@@ -457,7 +473,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const rows = ps.map((p) => `<tr>
       <td>${esc(p.label)}</td><td>${fmtDate(p.due)}</td>
       <td class="num">${money(p.amount)}</td>
-      <td class="num">${p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? "on " + fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}${p.pay.advance ? " · " + p.pay.advance.months + "-month advance" : ""}</div>` : "—"}</td>
+      <td class="num">${p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? "on " + fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}${p.pay.advance ? " · " + p.pay.advance.months + "-month advance" : ""}${p.pay.receivedBy ? "<br>Received by " + esc(p.pay.receivedBy) : ""}</div>` : "—"}</td>
       <td>${pill(p)}</td>
       <td class="acts">${p.status !== "paid" ? `<button class="btn sm" data-act="remind" data-c="${c.id}" data-k="${p.key}">Reminder</button>` : ""}<button class="btn sm ${p.pay ? "" : "primary"}" data-act="pay" data-c="${c.id}" data-k="${p.key}" data-write>${p.pay ? "Edit" : "Mark paid"}</button></td>
     </tr>`).join("");
@@ -487,7 +503,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           <div><h2>This month's work</h2>${items.length ? (clientStarted(c, S.month) ? delivCard(c, S.month, false) : `<div class="panel"><div class="empty">Work starts ${monthLabel(c.startDate.slice(0, 7))}.</div></div>`) : `<div class="panel"><div class="empty">No deliverables set. Use <b>Edit client</b> to add them.</div></div>`}</div>
           <div class="card"><div class="card-h"><b>Extra payments</b><button class="btn sm primary" data-act="extra" data-c="${c.id}" data-write>+ Add</button></div>
             <span class="meta">Ad campaigns, shoots and other one-off payments · ${money(sumAmt(extrasOf(c.id)))} in total</span>
-            ${extrasOf(c.id).length ? `<div class="panel">${extrasOf(c.id).map((x) => `<div class="xitem"><div class="grow"><b>${esc(x.type)}</b> · <b>${money(x.amount)}</b><div class="meta">${fmtDate(x.date)}${x.note ? " · " + esc(x.note) : ""}</div></div><button class="btn sm danger" data-act="extra-del" data-x="${esc(x.id)}" data-write>Delete</button></div>`).join("")}</div>` : '<span class="meta">None yet.</span>'}
+            ${extrasOf(c.id).length ? `<div class="panel">${extrasOf(c.id).map((x) => `<div class="xitem"><div class="grow"><b>${esc(x.type)}</b> · <b>${money(x.amount)}</b><div class="meta">${fmtDate(x.date)}${x.receivedBy ? " · received by " + esc(x.receivedBy) : ""}${x.note ? " · " + esc(x.note) : ""}</div></div><button class="btn sm danger" data-act="extra-del" data-x="${esc(x.id)}" data-write>Delete</button></div>`).join("")}</div>` : '<span class="meta">None yet.</span>'}
           </div>
           <div class="card"><b>Contact</b><dl class="kv">
             <dt>Person</dt><dd>${esc(c.contact) || "—"}</dd>
@@ -574,6 +590,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         </div>
         <span class="hint" id="p-late"></span>
         ${ex ? (ex.advance ? `<p class="meta" style="margin:0">Part of a <b>${ex.advance.months}-month advance</b> paid on ${fmtDate(ex.paidOn)}.</p>` : "") : `<label class="f">This payment covers<select id="p-cover">${coverOptions(c).map((o) => `<option value="${o.n}">${o.label}</option>`).join("")}</select><span class="hint" id="p-cover-hint"></span></label>`}
+        ${receiverSelect("p-by", ex ? ex.receivedBy : "")}
         <label class="f">Method<select id="p-method">${methods.map((m) => `<option ${ex && ex.method === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label class="f">Note<input id="p-note" placeholder="Invoice no., reference…" value="${ex ? esc(ex.note) : ""}"></label>
         <span class="hint">Enter less than the full amount to record a part payment. The rest stays on the follow-up list.</span>
@@ -591,10 +608,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       if (cover) { cover.addEventListener("change", coverHint); coverHint(); }
       $("#pform").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const total = Number($("#p-amt").value) || 0, paidOn = $("#p-date").value, method = $("#p-method").value, note = $("#p-note").value.trim();
+        const total = Number($("#p-amt").value) || 0, paidOn = $("#p-date").value, method = $("#p-method").value, note = $("#p-note").value.trim(), receivedBy = $("#p-by").value;
+        if (!receivedBy) { toast("Choose who received the payment"); return; }
         const n = cover ? Number(cover.value) : 1;
         if (n <= 1) {
-          const data = { clientId: cid, period: key, amount: total, paidOn, method, note };
+          const data = { clientId: cid, period: key, amount: total, paidOn, method, note, receivedBy };
           if (ex && ex.advance) data.advance = ex.advance;
           if (await save("payments/" + p.docId, data)) { closeModal(); toast("Payment saved"); }
           return;
@@ -603,7 +621,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         const each = Math.round(total / n);
         for (let i = 0; i < span.length; i++) {
           const amt = i === span.length - 1 ? total - each * (n - 1) : each;
-          if (!(await save("payments/" + span[i].docId, { clientId: cid, period: span[i].key, amount: amt, paidOn, method, note, advance: { group, months, periods: n } }))) return;
+          if (!(await save("payments/" + span[i].docId, { clientId: cid, period: span[i].key, amount: amt, paidOn, method, note, receivedBy, advance: { group, months, periods: n } }))) return;
         }
         closeModal(); toast(months + " months recorded as paid");
       });
@@ -618,6 +636,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     });
   }
 
+  const RECEIVERS = ["Simran Kaur", "Vigneshwaran"];
+  const receiverSelect = (id, cur) => `<label class="f">Received by<select id="${id}" required><option value="" ${cur ? "" : "selected"} disabled>Choose who received it</option>${RECEIVERS.map((n) => `<option ${cur === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
   function coverOptions(c) {
     const cyc = Number(c.cycle) || 1;
     return [1, 2, 3, 4, 6, 12].filter((m) => m % cyc === 0).map((m) => ({ n: m / cyc, label: m === cyc ? "Just this bill" : m + " months in advance" }));
@@ -634,12 +654,14 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           <label class="f">Received on<input id="x-date" type="date" required value="${today()}"></label>
           <label class="f">Note<input id="x-note" placeholder="e.g. Meta ads for January, product shoot"></label>
         </div>
+        ${receiverSelect("x-by", "")}
       </div>
       <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">Save</button></footer></form>`, () => {
       $("#xform").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const data = { clientId: cid, type: $("#x-type").value, amount: Math.max(0, Number($("#x-amt").value) || 0), date: $("#x-date").value, note: $("#x-note").value.trim() };
+        const data = { clientId: cid, type: $("#x-type").value, amount: Math.max(0, Number($("#x-amt").value) || 0), date: $("#x-date").value, note: $("#x-note").value.trim(), receivedBy: $("#x-by").value };
         if (!data.amount || !data.date) return;
+        if (!data.receivedBy) { toast("Choose who received the payment"); return; }
         if (await save("extras/" + uid("x"), data)) { closeModal(); toast("Extra payment saved"); }
       });
     });
