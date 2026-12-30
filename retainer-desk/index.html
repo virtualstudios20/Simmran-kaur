@@ -205,12 +205,12 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const amount = Number(c.amount) || 0, paid = pay ? Number(pay.amount) || 0 : 0;
     const t = today(), late = due < t, balance = Math.max(0, amount - paid);
     let status;
-    if (pay && paid >= amount) status = "paid";
+    if (pay && (paid >= amount || pay.advance)) status = "paid";
     else if (late) status = "overdue";
     else if (daysBetween(t, due) <= remindDays()) status = "soon";
     else status = "upcoming";
     const paidLate = pay && pay.paidOn ? daysBetween(due, pay.paidOn) : null;
-    return { c, due, key, label, amount, paid, balance, pay, status, partial: !!pay && paid < amount, late, daysLate: late ? daysBetween(due, t) : 0, paidLate, docId: c.id + "_" + key };
+    return { c, due, key, label, amount, paid, balance, pay, status, partial: !!pay && !pay.advance && paid < amount, late, daysLate: late ? daysBetween(due, t) : 0, paidLate, docId: c.id + "_" + key };
   }
   function periods(c, until) {
     const out = [];
@@ -240,7 +240,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     if (p.partial && p.status !== "paid") return `<span class="pill p-${p.status === "overdue" ? "overdue" : "partial"}">Part paid${p.late ? " · late" : ""}</span>`;
     if (p.status === "paid" && p.paidLate !== null) {
       if (p.paidLate > 0) return `<span class="pill p-soon">Paid ${p.paidLate} ${p.paidLate === 1 ? "day" : "days"} late</span>`;
-      if (p.pay.advance && p.paidLate < 0) return `<span class="pill p-paid">Paid in advance</span>`;
+      const mm = p.pay.advance ? p.pay.advance.months : Number(p.c.cycle) || 1;
+      if (mm > 1) return `<span class="pill p-paid">${mm} months paid in advance</span>`;
       return `<span class="pill p-paid">Paid on time</span>`;
     }
     return `<span class="pill p-${p.status}">${pillText[p.status]}</span>`;
@@ -254,16 +255,18 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const t = today();
     const ps = periods(c, addMonths(t, 13));
     const cur = [...ps].reverse().find((p) => p.due <= t);
-    if (!cur || !cur.pay || !cur.pay.advance) return null;
+    const cyc = Number(c.cycle) || 1;
+    if (!cur || cur.status !== "paid" || (!cur.pay.advance && cyc === 1)) return null;
+    if (!cur.pay.advance) return { months: cyc, paidOn: cur.pay.paidOn, amount: cur.paid, until: cur, next: ps.find((p) => p.due > cur.due) };
     const grp = cur.pay.advance.group;
     const covered = ps.filter((p) => p.pay && p.pay.advance && p.pay.advance.group === grp);
     const last = covered[covered.length - 1];
     const nx = ps.find((p) => p.due > last.due);
-    return { months: cur.pay.advance.months, paidOn: cur.pay.paidOn, until: last, next: nx };
+    return { months: cur.pay.advance.months, paidOn: cur.pay.paidOn, amount: advanceGroup(grp).total, until: last, next: nx };
   }
   function advChip(c) {
     const a = advanceInfo(c);
-    return a ? `<span class="plan adv">${a.months} months paid in advance</span>` : "";
+    return a ? `<span class="plan adv">${a.months} months paid${a.next ? " · next renewal " + fmtDate(a.next.due) : ""}</span>` : "";
   }
 
   // ---------- extra payments (ad campaigns, shoots, other) ----------
@@ -421,6 +424,16 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         return `<section><h2>Money received · ${monthLong(ym)} <small>Every payment that came in this month, by the date it was received. An advance counts in full in the month it was paid.</small></h2>
           <div class="panel">${rec.length ? `<div class="scroll"><table><thead><tr><th>Received on</th><th>Client</th><th>For</th><th>Received by</th><th class="num">Amount</th></tr></thead><tbody>${rows}<tr><td colspan="4"><b>Total received in ${monthLabel(ym)}</b></td><td class="num"><b>${money(tot)}</b></td></tr></tbody></table></div>` : `<div class="empty"><strong>Nothing received in ${monthLabel(ym)} yet</strong>Payments you mark as paid with a date in this month will be listed here.</div>`}</div></section>`;
       })()}
+      ${(() => {
+        const adv = active.map((c) => ({ c, a: advanceInfo(c) })).filter((x) => x.a).sort((x, y) => ((x.a.next ? x.a.next.due : "9") < (y.a.next ? y.a.next.due : "9") ? -1 : 1));
+        if (!adv.length) return "";
+        return `<section><h2>Paid in advance <small>Nothing to chase · a reminder comes up again ${remindDays()} days before the next renewal</small></h2>
+          <div class="panel"><div class="scroll"><table><thead><tr><th>Client</th><th class="num">Received</th><th>Paid on</th><th>Covers</th><th>Next renewal</th></tr></thead><tbody>${adv.map(({ c, a }) => `<tr>
+            <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}</td>
+            <td class="num">${money(a.amount)}</td><td>${a.paidOn ? fmtDate(a.paidOn) : "—"}</td>
+            <td><span class="pill p-paid">${a.months} months paid</span><div class="meta">up to ${esc(a.until.label.split(" – ").pop())}</div></td>
+            <td><b>${a.next ? fmtDate(a.next.due) : "—"}</b>${a.next ? `<div class="meta">in ${daysBetween(today(), a.next.due)} days</div>` : ""}</td></tr>`).join("")}</tbody></table></div></div></section>`;
+      })()}
       <section>
         <h2>Payments to follow up <small>Overdue, plus anything due in the next ${remindDays()} days</small></h2>
         <div class="panel">${follow.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th class="num">Amount</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>Nothing to chase</strong>${S.clients.length ? "Every client is paid up for now." : "Add a client to start tracking payments."}</div>`}</div>
@@ -455,7 +468,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}${advChip(c)}${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
         <td>${planShort(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
         <td class="num">${money(c.amount)}</td>
-        <td>${nx ? `<b>${fmtDate(nx.due)}</b>${nx.due > today() && (advanceInfo(c) || nx.status !== "overdue") ? "" : ""}` : "—"}${(() => { const a = advanceInfo(c); return a ? `<div class="meta">Paid up to ${a.until.label}</div>` : ""; })()}</td>
+        <td>${nx ? `<b>${fmtDate(nx.due)}</b>${nx.due > today() && (advanceInfo(c) || nx.status !== "overdue") ? "" : ""}` : "—"}${(() => { const a = advanceInfo(c); return a ? `<div class="meta">Paid up to ${a.until.label.split(" – ").pop()}</div>` : ""; })()}</td>
         <td>${statusHtml}</td>
         <td>${pr.tgt ? `<div class="summary" style="min-width:120px"><div class="prog ${pr.done >= pr.tgt ? "done" : ""}"><b style="width:${Math.round(pr.pct * 100)}%"></b></div><span>${pr.done}/${pr.tgt}</span></div>` : '<span class="meta">—</span>'}</td>
       </tr>`;
@@ -624,9 +637,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           return;
         }
         const span = all.slice(0, n), group = uid("a"), months = n * (Number(c.cycle) || 1);
-        const each = Math.round(total / n);
         for (let i = 0; i < span.length; i++) {
-          const amt = i === span.length - 1 ? total - each * (n - 1) : each;
+          const amt = i === 0 ? total : 0;
           if (!(await save("payments/" + span[i].docId, { clientId: cid, period: span[i].key, amount: amt, paidOn, method, note, receivedBy, advance: { group, months, periods: n } }))) return;
         }
         closeModal(); toast(months + " months recorded as paid");
@@ -657,7 +669,10 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         if (seen.has(v.advance.group)) return; seen.add(v.advance.group);
         const g = advanceGroup(v.advance.group), first = g.docs[0], last = g.docs[g.docs.length - 1];
         out.push({ c, date: v.paidOn, amount: g.total, by: v.receivedBy, what: `${v.advance.months}-month advance`, detail: `Covers ${monthLabel(first.period)} – ${monthLabel(shiftYm(last.period, (Number(c && c.cycle) || 1) - 1))}`, key: k });
-      } else out.push({ c, date: v.paidOn, amount: Number(v.amount) || 0, by: v.receivedBy, what: "Retainer", detail: "For " + monthLabel(v.period), key: k });
+      } else {
+        const cyc = Number(c && c.cycle) || 1;
+        out.push({ c, date: v.paidOn, amount: Number(v.amount) || 0, by: v.receivedBy, what: cyc > 1 ? cyc + "-month payment" : "Retainer", detail: cyc > 1 ? `Covers ${monthLabel(v.period)} – ${monthLabel(shiftYm(v.period, cyc - 1))}` : "For " + monthLabel(v.period), key: k });
+      }
     });
     S.extras.forEach((x) => { if ((x.date || "").slice(0, 7) === ym) out.push({ c: S.clients.find((y) => y.id === x.clientId), date: x.date, amount: Number(x.amount) || 0, by: x.receivedBy, what: x.type, detail: x.note || "Extra payment" }); });
     return out.sort((a, b) => (a.date < b.date ? 1 : -1));
