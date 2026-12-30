@@ -63,8 +63,8 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .tile .lbl { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
 .tile .val { font-family: var(--f-display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .tile .sub { font-size: 13px; color: var(--muted); }
-.tile.alert { border-color: var(--red); background: var(--red-soft); }
-.tile.alert .val { color: var(--red); }
+.tile.alert { border-color: var(--amber); background: var(--amber-soft); }
+.tile.alert .val { color: var(--amber); }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -79,7 +79,7 @@ td.acts .btn + .btn { margin-left: 6px; }
 .meta { color: var(--muted); font-size: 13px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.p-overdue { color: var(--red); background: var(--red-soft); }
+.p-overdue { color: var(--amber); background: var(--amber-soft); }
 .p-soon { color: var(--amber); background: var(--amber-soft); }
 .p-paid { color: var(--green); background: var(--green-soft); }
 .p-upcoming, .p-paused { color: var(--muted); background: var(--surface-2); }
@@ -237,11 +237,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     if (ps.some((p) => p.status === "soon")) return { status: "soon" };
     return { status: "paid" };
   }
-  const pillText = { overdue: "Overdue", soon: "Due soon", paid: "Paid", upcoming: "Upcoming", paused: "Paused", partial: "Part paid" };
+  const pillText = { overdue: "Yet to receive", soon: "Due soon", paid: "Paid", upcoming: "Upcoming", paused: "Paused", partial: "Part paid" };
   function pill(p) {
-    if (p.partial && p.status !== "paid") return `<span class="pill p-${p.status === "overdue" ? "overdue" : "partial"}">Part paid${p.late ? " · late" : ""}</span>`;
+    if (p.partial && p.status !== "paid") return `<span class="pill p-${p.status === "overdue" ? "overdue" : "partial"}">Balance pending</span>`;
     if (p.status === "paid" && p.paidLate !== null) {
-      if (p.paidLate > 0) return `<span class="pill p-soon">Paid ${p.paidLate} ${p.paidLate === 1 ? "day" : "days"} late</span>`;
+      if (p.paidLate > 0) return `<span class="pill p-paid">Paid ${p.paidLate} ${p.paidLate === 1 ? "day" : "days"} after renewal</span>`;
       const mm = p.pay.advance ? p.pay.advance.months : Number(p.c.cycle) || 1;
       if (mm > 1) return `<span class="pill p-paid">${mm} months paid in advance</span>`;
       return `<span class="pill p-paid">Paid on time</span>`;
@@ -374,7 +374,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   function viewOverview() {
     const t = today(), ym = S.month, horizon = addDays(t, remindDays());
     const active = S.clients.filter((c) => c.active !== false);
-    let overdue = 0, overdueN = 0, soon = 0, soonN = 0, expected = 0, expectedN = 0, expectedPaid = 0, collected = 0;
+    let pendM = 0, pendMN = 0, overdue = 0, overdueN = 0, soon = 0, soonN = 0, expected = 0, expectedN = 0, expectedPaid = 0, collected = 0;
     const follow = [];
     S.clients.forEach((c) => {
       const monthEnd = addDays(addMonths(ym + "-01", 1), -1);
@@ -382,6 +382,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       ps.forEach((p) => {
         const isFollow = c.active !== false && p.status !== "paid" && p.due <= horizon;
         if (p.status === "overdue") { overdue += p.balance; overdueN++; }
+        if (c.active !== false && p.key === ym && p.status !== "paid" && p.due <= t) { pendM += p.balance; pendMN++; }
         if (p.status === "soon" && p.due <= horizon) { soon += p.balance; soonN++; }
         if (p.key === ym && c.active !== false) { expected += p.amount; expectedN++; if (p.status === "paid") expectedPaid++; }
         if (isFollow) follow.push(p);
@@ -405,7 +406,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const rows = follow.map((p) => `<tr>
       <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a>${planChip(p.c)}<div class="meta">${esc(p.label)} · renewal ${fmtDate(p.due)}</div></td>
       <td class="num">${money(p.balance)}${p.partial ? `<div class="meta">of ${money(p.amount)}</div>` : ""}</td>
-      <td>${fmtDate(p.due)}<div class="meta">${p.late ? p.daysLate + (p.daysLate === 1 ? " day" : " days") + " late" : p.due === t ? "Due today" : "in " + daysBetween(t, p.due) + " days"}</div></td>
+      <td>${fmtDate(p.due)}<div class="meta">${p.late ? "Renewal " + p.daysLate + (p.daysLate === 1 ? " day" : " days") + " ago" : p.due === t ? "Due today" : "in " + daysBetween(t, p.due) + " days"}</div></td>
       <td>${pill(p)}</td>
       <td class="acts"><button class="btn sm" data-act="remind" data-c="${p.c.id}" data-k="${p.key}">Reminder</button><button class="btn sm primary" data-act="pay" data-c="${p.c.id}" data-k="${p.key}" data-write>Mark paid</button></td>
     </tr>`).join("");
@@ -416,7 +417,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <div class="bar"><h1>Overview</h1>${monthSwitch()}<button class="btn primary" data-act="new-client" data-write>+ Add client</button></div>
       ${staleNote()}${exampleBanner()}
       <section class="stats" aria-label="Summary">
-        <div class="tile ${overdue ? "alert" : ""}"><span class="lbl">Overdue now</span><span class="val">${money(overdue)}</span><span class="sub">${overdueN ? overdueN + (overdueN === 1 ? " payment" : " payments") + " late" : "Nobody is late"}</span></div>
+        <div class="tile ${pendM ? "alert" : ""}"><span class="lbl">Yet to receive · ${monthLabel(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Balance pending from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " from earlier months" : ""}</span></div>
         <div class="tile"><span class="lbl">Due in next ${remindDays()} days</span><span class="val">${money(soon)}</span><span class="sub">${soonN} ${soonN === 1 ? "payment" : "payments"}</span></div>
         <div class="tile"><span class="lbl">Collected · ${monthLabel(ym)}</span><span class="val">${money(collected)}</span><span class="sub">${whoLine}</span></div>
         <div class="tile"><span class="lbl">Billed · ${monthLabel(ym)}</span><span class="val">${money(expected)}</span><span class="sub">${expectedPaid} of ${expectedN} invoices paid</span></div>
@@ -443,8 +444,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
             <td><b>${a.next ? fmtDate(a.next.due) : "—"}</b>${a.next ? `<div class="meta">in ${daysBetween(today(), a.next.due)} days</div>` : ""}</td></tr>`).join("")}</tbody></table></div></div></section>`;
       })()}
       <section>
-        <h2>Payments to follow up <small>Overdue, plus anything due in the next ${remindDays()} days</small></h2>
-        <div class="panel">${follow.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th class="num">Amount</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>Nothing to chase</strong>${S.clients.length ? "Every client is paid up for now." : "Add a client to start tracking payments."}</div>`}</div>
+        <h2>Payments yet to receive <small>Renewals not yet paid, plus anything renewing in the next ${remindDays()} days</small></h2>
+        <div class="panel">${follow.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th class="num">Amount</th><th>Renewal date</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>Nothing to chase</strong>${S.clients.length ? "Every client is paid up for now." : "Add a client to start tracking payments."}</div>`}</div>
       </section>
       <section>
         <h2>Deliverables · ${monthLong(ym)} <small>Tap + as you deliver each item</small></h2>
@@ -471,7 +472,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const list = [...S.clients].sort((a, b) => (a.active === false) - (b.active === false) || String(a.name).localeCompare(String(b.name)));
     const rows = list.map((c) => {
       const cs = clientStatus(c), nx = c.active === false ? null : nextUnpaid(c), pr = delivProgress(c, S.month);
-      const statusHtml = cs.status === "overdue" ? `<span class="pill p-overdue">${money(cs.owed)} overdue</span>` : `<span class="pill p-${cs.status}">${cs.status === "paid" ? "Paid up" : pillText[cs.status]}</span>`;
+      const statusHtml = cs.status === "overdue" ? `<span class="pill p-overdue">${money(cs.owed)} yet to receive</span>` : `<span class="pill p-${cs.status}">${cs.status === "paid" ? "Paid up" : pillText[cs.status]}</span>`;
       return `<tr>
         <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}${advChip(c)}${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
         <td>${planSelect(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
@@ -523,7 +524,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <div class="acts" data-write><button class="btn" data-act="edit-client" data-c="${c.id}">Edit client</button><button class="btn" data-act="toggle-active" data-c="${c.id}">${c.active === false ? "Resume" : "Pause"}</button><button class="btn danger" data-act="delete-client" data-c="${c.id}">Delete</button></div>
       </div>
       <div class="two">
-        <section><h2>Payment schedule <small>${owed ? `<b style="color:var(--red)">${money(owed)} overdue</b> · ` : ""}${money(totalPaid)} received so far</small></h2>
+        <section><h2>Payment schedule <small>${owed ? `<b style="color:var(--amber)">${money(owed)} yet to receive</b> · ` : ""}${money(totalPaid)} received so far</small></h2>
           <div class="panel">${ps.length ? `<div class="scroll"><table><thead><tr><th>Period</th><th>Due</th><th class="num">Amount</th><th class="num">Received</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">Set a first billing date to build the schedule.</div>`}</div>
         </section>
         <section style="display:grid;gap:16px">
