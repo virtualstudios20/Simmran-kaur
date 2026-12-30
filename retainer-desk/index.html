@@ -49,8 +49,13 @@ main { padding-block: 20px 60px; display: grid; gap: 28px; }
 .month .iconbtn { border: none; }
 h2 { font-family: var(--f-display); font-size: 18px; margin: 0 0 10px; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color: var(--muted); }
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 820px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.plan { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+.plan.adv { background: var(--accent-soft); color: var(--accent); }
+.xitem { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.xitem:last-child { border-bottom: none; }
+.xitem .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 980px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 2px; }
 .tile .lbl { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
 .tile .val { font-family: var(--f-display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
@@ -150,7 +155,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   "use strict";
   // ---------- state ----------
   const S = {
-    clients: [], payments: {}, deliveries: {},
+    clients: [], payments: {}, deliveries: {}, extras: [],
     settings: { agency: "", currency: "INR", remindDays: 7 },
     loaded: { clients: false, payments: false, deliveries: false },
     confirmed: false, stale: false, noDb: false,
@@ -187,6 +192,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     try { return new Intl.NumberFormat(cur === "INR" ? "en-IN" : "en-US", { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(n || 0); }
     catch (e) { return cur + " " + Math.round(n || 0); }
   }
+  const ordinal = (n) => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
   const remindDays = () => Number(S.settings.remindDays) || 7;
 
   // ---------- billing logic ----------
@@ -201,7 +207,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     else if (late) status = "overdue";
     else if (daysBetween(t, due) <= remindDays()) status = "soon";
     else status = "upcoming";
-    return { c, due, key, label, amount, paid, balance, pay, status, partial: !!pay && paid < amount, late, daysLate: late ? daysBetween(due, t) : 0, docId: c.id + "_" + key };
+    const paidLate = pay && pay.paidOn ? daysBetween(due, pay.paidOn) : null;
+    return { c, due, key, label, amount, paid, balance, pay, status, partial: !!pay && paid < amount, late, daysLate: late ? daysBetween(due, t) : 0, paidLate, docId: c.id + "_" + key };
   }
   function periods(c, until) {
     const out = [];
@@ -229,8 +236,37 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   const pillText = { overdue: "Overdue", soon: "Due soon", paid: "Paid", upcoming: "Upcoming", paused: "Paused", partial: "Part paid" };
   function pill(p) {
     if (p.partial && p.status !== "paid") return `<span class="pill p-${p.status === "overdue" ? "overdue" : "partial"}">Part paid${p.late ? " · late" : ""}</span>`;
+    if (p.status === "paid" && p.paidLate !== null) {
+      if (p.paidLate > 0) return `<span class="pill p-soon">Paid ${p.paidLate} ${p.paidLate === 1 ? "day" : "days"} late</span>`;
+      if (p.pay.advance && p.paidLate < 0) return `<span class="pill p-paid">Paid in advance</span>`;
+      return `<span class="pill p-paid">Paid on time</span>`;
+    }
     return `<span class="pill p-${p.status}">${pillText[p.status]}</span>`;
   }
+  // Payment plan shown next to a client's name, and any advance that covers upcoming bills.
+  function planChip(c) {
+    const cyc = Number(c.cycle) || 1;
+    return `<span class="plan">${cyc === 1 ? "1 month" : cyc === 12 ? "Yearly" : cyc + " months"}</span>`;
+  }
+  function advanceInfo(c) {
+    const t = today();
+    const ps = periods(c, addMonths(t, 13));
+    const cur = [...ps].reverse().find((p) => p.due <= t);
+    if (!cur || !cur.pay || !cur.pay.advance) return null;
+    const grp = cur.pay.advance.group;
+    const covered = ps.filter((p) => p.pay && p.pay.advance && p.pay.advance.group === grp);
+    const last = covered[covered.length - 1];
+    const nx = ps.find((p) => p.due > last.due);
+    return { months: cur.pay.advance.months, paidOn: cur.pay.paidOn, until: last, next: nx };
+  }
+  function advChip(c) {
+    const a = advanceInfo(c);
+    return a ? `<span class="plan adv">${a.months} months paid in advance</span>` : "";
+  }
+
+  // ---------- extra payments (ad campaigns, shoots, other) ----------
+  const extrasOf = (cid) => S.extras.filter((x) => x.clientId === cid).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const sumAmt = (xs) => xs.reduce((a, x) => a + (Number(x.amount) || 0), 0);
 
   // ---------- deliverables ----------
   function delivDoc(cid, ym) {
@@ -339,10 +375,12 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       });
     });
     Object.values(S.payments).forEach((p) => { if ((p.paidOn || "").slice(0, 7) === ym) collected += Number(p.amount) || 0; });
+    const monthExtras = S.extras.filter((x) => (x.date || "").slice(0, 7) === ym);
+    const extrasAmt = sumAmt(monthExtras);
     follow.sort((a, b) => (a.due < b.due ? -1 : 1));
 
     const rows = follow.map((p) => `<tr>
-      <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a><div class="meta">${esc(p.label)} · ${planShort(p.c)}</div></td>
+      <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a>${planChip(p.c)}<div class="meta">${esc(p.label)} · renewal ${fmtDate(p.due)}</div></td>
       <td class="num">${money(p.balance)}${p.partial ? `<div class="meta">of ${money(p.amount)}</div>` : ""}</td>
       <td>${fmtDate(p.due)}<div class="meta">${p.late ? p.daysLate + (p.daysLate === 1 ? " day" : " days") + " late" : p.due === t ? "Due today" : "in " + daysBetween(t, p.due) + " days"}</div></td>
       <td>${pill(p)}</td>
@@ -359,6 +397,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <div class="tile"><span class="lbl">Due in next ${remindDays()} days</span><span class="val">${money(soon)}</span><span class="sub">${soonN} ${soonN === 1 ? "payment" : "payments"}</span></div>
         <div class="tile"><span class="lbl">Collected · ${monthLabel(ym)}</span><span class="val">${money(collected)}</span><span class="sub">Payments received this month</span></div>
         <div class="tile"><span class="lbl">Billed · ${monthLabel(ym)}</span><span class="val">${money(expected)}</span><span class="sub">${expectedPaid} of ${expectedN} invoices paid</span></div>
+        <div class="tile"><span class="lbl">Extras · ${monthLabel(ym)}</span><span class="val">${money(extrasAmt)}</span><span class="sub">${monthExtras.length ? monthExtras.length + " ad campaign, shoot or other" : "Ad campaigns, shoots and more"}</span></div>
       </section>
       <section>
         <h2>Payments to follow up <small>Overdue, plus anything due in the next ${remindDays()} days</small></h2>
@@ -391,10 +430,10 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       const cs = clientStatus(c), nx = c.active === false ? null : nextUnpaid(c), pr = delivProgress(c, S.month);
       const statusHtml = cs.status === "overdue" ? `<span class="pill p-overdue">${money(cs.owed)} overdue</span>` : `<span class="pill p-${cs.status}">${cs.status === "paid" ? "Paid up" : pillText[cs.status]}</span>`;
       return `<tr>
-        <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
-        <td>${planShort(c)}</td>
+        <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}${advChip(c)}${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
+        <td>${planShort(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
         <td class="num">${money(c.amount)}</td>
-        <td>${nx ? fmtDate(nx.due) : "—"}</td>
+        <td>${nx ? `<b>${fmtDate(nx.due)}</b>${nx.due > today() && (advanceInfo(c) || nx.status !== "overdue") ? "" : ""}` : "—"}${(() => { const a = advanceInfo(c); return a ? `<div class="meta">Paid up to ${a.until.label}</div>` : ""; })()}</td>
         <td>${statusHtml}</td>
         <td>${pr.tgt ? `<div class="summary" style="min-width:120px"><div class="prog ${pr.done >= pr.tgt ? "done" : ""}"><b style="width:${Math.round(pr.pct * 100)}%"></b></div><span>${pr.done}/${pr.tgt}</span></div>` : '<span class="meta">—</span>'}</td>
       </tr>`;
@@ -402,7 +441,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return `
       <div class="bar"><h1>Clients</h1>${monthSwitch()}<button class="btn primary" data-act="new-client" data-write>+ Add client</button></div>
       ${staleNote()}${exampleBanner()}
-      <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th>Billing</th><th class="num">Amount per bill</th><th>Next bill</th><th>Payment</th><th>Work · ${monthLabel(S.month)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>No clients yet</strong>Add your first client with their billing cycle and monthly deliverables.</div>`}</div>`;
+      <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th>Billing</th><th class="num">Amount per bill</th><th>Next renewal</th><th>Payment</th><th>Work · ${monthLabel(S.month)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>No clients yet</strong>Add your first client with their billing cycle and monthly deliverables.</div>`}</div>`;
   }
 
   function viewClient(id) {
@@ -418,7 +457,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const rows = ps.map((p) => `<tr>
       <td>${esc(p.label)}</td><td>${fmtDate(p.due)}</td>
       <td class="num">${money(p.amount)}</td>
-      <td class="num">${p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}</div>` : "—"}</td>
+      <td class="num">${p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? "on " + fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}${p.pay.advance ? " · " + p.pay.advance.months + "-month advance" : ""}</div>` : "—"}</td>
       <td>${pill(p)}</td>
       <td class="acts">${p.status !== "paid" ? `<button class="btn sm" data-act="remind" data-c="${c.id}" data-k="${p.key}">Reminder</button>` : ""}<button class="btn sm ${p.pay ? "" : "primary"}" data-act="pay" data-c="${c.id}" data-k="${p.key}" data-write>${p.pay ? "Edit" : "Mark paid"}</button></td>
     </tr>`).join("");
@@ -436,7 +475,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <a class="back" href="#clients">← All clients</a>
       <div class="bar"><h1>${esc(c.name)}</h1>${monthSwitch()}</div>
       <div class="detail-head">
-        <div class="meta">${PLANS[c.cycle] || "Every " + c.cycle + " months"} · ${money(c.amount)} per bill${c.active === false ? " · <b>Paused</b>" : ""}</div>
+        <div class="meta">${planChip(c)} ${PLANS[c.cycle] || "Every " + c.cycle + " months"} · ${money(c.amount)} per bill · renews on the ${ordinal(parse(c.startDate || today()).getDate())}${c.active === false ? " · <b>Paused</b>" : ""}</div>
+        ${(() => { const a = advanceInfo(c), nr = c.active === false ? null : nextUnpaid(c); return `<div class="meta">${a ? `<b style="color:var(--accent)">${a.months} months paid in advance</b> on ${fmtDate(a.paidOn)}, covering up to ${a.until.label}. ` : ""}${nr ? `Next renewal: <b style="color:var(--ink)">${fmtDate(nr.due)}</b>` : ""}</div>`; })()}
         <div class="acts" data-write><button class="btn" data-act="edit-client" data-c="${c.id}">Edit client</button><button class="btn" data-act="toggle-active" data-c="${c.id}">${c.active === false ? "Resume" : "Pause"}</button><button class="btn danger" data-act="delete-client" data-c="${c.id}">Delete</button></div>
       </div>
       <div class="two">
@@ -445,6 +485,10 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         </section>
         <section style="display:grid;gap:16px">
           <div><h2>This month's work</h2>${items.length ? (clientStarted(c, S.month) ? delivCard(c, S.month, false) : `<div class="panel"><div class="empty">Work starts ${monthLabel(c.startDate.slice(0, 7))}.</div></div>`) : `<div class="panel"><div class="empty">No deliverables set. Use <b>Edit client</b> to add them.</div></div>`}</div>
+          <div class="card"><div class="card-h"><b>Extra payments</b><button class="btn sm primary" data-act="extra" data-c="${c.id}" data-write>+ Add</button></div>
+            <span class="meta">Ad campaigns, shoots and other one-off payments · ${money(sumAmt(extrasOf(c.id)))} in total</span>
+            ${extrasOf(c.id).length ? `<div class="panel">${extrasOf(c.id).map((x) => `<div class="xitem"><div class="grow"><b>${esc(x.type)}</b> · <b>${money(x.amount)}</b><div class="meta">${fmtDate(x.date)}${x.note ? " · " + esc(x.note) : ""}</div></div><button class="btn sm danger" data-act="extra-del" data-x="${esc(x.id)}" data-write>Delete</button></div>`).join("")}</div>` : '<span class="meta">None yet.</span>'}
+          </div>
           <div class="card"><b>Contact</b><dl class="kv">
             <dt>Person</dt><dd>${esc(c.contact) || "—"}</dd>
             <dt>Phone</dt><dd>${esc(c.phone) || "—"}</dd>
@@ -528,21 +572,78 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           <label class="f">Amount received<input id="p-amt" type="number" min="0" step="1" required value="${ex ? esc(ex.amount) : p.amount}"></label>
           <label class="f">Received on<input id="p-date" type="date" required value="${ex ? esc(ex.paidOn) : today()}"></label>
         </div>
+        <span class="hint" id="p-late"></span>
+        ${ex ? (ex.advance ? `<p class="meta" style="margin:0">Part of a <b>${ex.advance.months}-month advance</b> paid on ${fmtDate(ex.paidOn)}.</p>` : "") : `<label class="f">This payment covers<select id="p-cover">${coverOptions(c).map((o) => `<option value="${o.n}">${o.label}</option>`).join("")}</select><span class="hint" id="p-cover-hint"></span></label>`}
         <label class="f">Method<select id="p-method">${methods.map((m) => `<option ${ex && ex.method === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label class="f">Note<input id="p-note" placeholder="Invoice no., reference…" value="${ex ? esc(ex.note) : ""}"></label>
         <span class="hint">Enter less than the full amount to record a part payment. The rest stays on the follow-up list.</span>
       </div>
-      <footer>${ex ? `<button type="button" class="btn danger left" id="p-del">Remove payment</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">Save payment</button></footer></form>`, () => {
+      <footer>${ex ? `<button type="button" class="btn danger left" id="p-del">${ex.advance ? "Remove whole advance" : "Remove payment"}</button>` : ""}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">Save payment</button></footer></form>`, () => {
+      const all = periods(c, addMonths(today(), 400)).filter((x) => x.due >= p.due);
+      const lateHint = () => { const v = $("#p-date").value; if (!v) return; const d = daysBetween(p.due, v); $("#p-late").textContent = d > 0 ? `Received ${d} ${d === 1 ? "day" : "days"} after the renewal date (${fmtDate(p.due)}).` : d < 0 ? `Received ${-d} ${d === -1 ? "day" : "days"} before the renewal date (${fmtDate(p.due)}).` : "Received on the renewal date."; };
+      $("#p-date").addEventListener("input", lateHint); lateHint();
+      const cover = $("#p-cover");
+      const coverHint = () => {
+        const n = Number(cover.value), span = all.slice(0, n), nx = all[n];
+        $("#p-cover-hint").textContent = n > 1 ? `Covers ${span[0].label.split(" – ")[0]} to ${span[n - 1].label.split(" – ").pop()}. Next renewal: ${nx ? fmtDate(nx.due) : "—"}.` : `Next renewal: ${nx ? fmtDate(nx.due) : "—"}.`;
+        $("#p-amt").value = (Number(c.amount) || 0) * n || $("#p-amt").value;
+      };
+      if (cover) { cover.addEventListener("change", coverHint); coverHint(); }
       $("#pform").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const data = { clientId: cid, period: key, amount: Number($("#p-amt").value) || 0, paidOn: $("#p-date").value, method: $("#p-method").value, note: $("#p-note").value.trim() };
-        if (await save("payments/" + p.docId, data)) { closeModal(); toast("Payment saved"); }
+        const total = Number($("#p-amt").value) || 0, paidOn = $("#p-date").value, method = $("#p-method").value, note = $("#p-note").value.trim();
+        const n = cover ? Number(cover.value) : 1;
+        if (n <= 1) {
+          const data = { clientId: cid, period: key, amount: total, paidOn, method, note };
+          if (ex && ex.advance) data.advance = ex.advance;
+          if (await save("payments/" + p.docId, data)) { closeModal(); toast("Payment saved"); }
+          return;
+        }
+        const span = all.slice(0, n), group = uid("a"), months = n * (Number(c.cycle) || 1);
+        const each = Math.round(total / n);
+        for (let i = 0; i < span.length; i++) {
+          const amt = i === span.length - 1 ? total - each * (n - 1) : each;
+          if (!(await save("payments/" + span[i].docId, { clientId: cid, period: span[i].key, amount: amt, paidOn, method, note, advance: { group, months, periods: n } }))) return;
+        }
+        closeModal(); toast(months + " months recorded as paid");
       });
       const del = $("#p-del");
-      if (del) del.addEventListener("click", async () => { if (await remove("payments/" + p.docId)) { closeModal(); toast("Payment removed"); } });
+      if (del) del.addEventListener("click", async () => {
+        if (ex.advance) {
+          for (const [k, v] of Object.entries(S.payments)) if (v.advance && v.advance.group === ex.advance.group) await remove("payments/" + k);
+          closeModal(); toast("Advance removed"); return;
+        }
+        if (await remove("payments/" + p.docId)) { closeModal(); toast("Payment removed"); }
+      });
     });
   }
 
+  function coverOptions(c) {
+    const cyc = Number(c.cycle) || 1;
+    return [1, 2, 3, 4, 6, 12].filter((m) => m % cyc === 0).map((m) => ({ n: m / cyc, label: m === cyc ? "Just this bill" : m + " months in advance" }));
+  }
+  function extraModal(cid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c) return;
+    openModal(`${modalHead("Extra payment · " + c.name)}
+      <form id="xform"><div class="body">
+        <div class="grid2">
+          <label class="f">Type<select id="x-type"><option>Ad campaign</option><option>Shoot</option><option>Other</option></select></label>
+          <label class="f">Amount received<input id="x-amt" type="number" min="0" step="1" required></label>
+        </div>
+        <div class="grid2">
+          <label class="f">Received on<input id="x-date" type="date" required value="${today()}"></label>
+          <label class="f">Note<input id="x-note" placeholder="e.g. Meta ads for January, product shoot"></label>
+        </div>
+      </div>
+      <footer><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" type="submit">Save</button></footer></form>`, () => {
+      $("#xform").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const data = { clientId: cid, type: $("#x-type").value, amount: Math.max(0, Number($("#x-amt").value) || 0), date: $("#x-date").value, note: $("#x-note").value.trim() };
+        if (!data.amount || !data.date) return;
+        if (await save("extras/" + uid("x"), data)) { closeModal(); toast("Extra payment saved"); }
+      });
+    });
+  }
   function reminderFor(c, p) {
     const who = (c.contact || c.name).split(" ")[0];
     const sign = S.settings.agency ? "\n\nThanks,\n" + S.settings.agency : "\n\nThank you!";
@@ -595,6 +696,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   async function deleteClientData(c) {
     for (const k of Object.keys(S.payments)) if (S.payments[k].clientId === c.id) await remove("payments/" + k);
     for (const k of Object.keys(S.deliveries)) if (S.deliveries[k].clientId === c.id) await remove("deliveries/" + k);
+    for (const x of S.extras.filter((x) => x.clientId === c.id)) await remove("extras/" + x.id);
     await remove("clients/" + c.id);
   }
 
@@ -609,6 +711,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       case "new-client": clientForm(null); break;
       case "edit-client": clientForm(c); break;
       case "pay": payForm(cid, b.dataset.k); break;
+      case "extra": extraModal(cid); break;
+      case "extra-del": remove("extras/" + b.dataset.x).then((ok) => ok && toast("Extra payment deleted")); break;
       case "remind": remindModal(cid, b.dataset.k); break;
       case "deliv": bumpDeliv(cid, b.dataset.d, Number(b.dataset.n)); break;
       case "toggle-active": if (c) { const d = { ...c }; delete d.id; const resume = c.active === false; d.active = resume; if (resume) delete d.pausedOn; else d.pausedOn = today(); save("clients/" + c.id, d).then((ok) => ok && toast(resume ? "Client resumed" : "Client paused")); } break;
@@ -633,6 +737,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     db.collection("clients").onSnapshot((s) => { S.clients = s.docs.map((d) => { const x = { ...d.data() }; x.id = d.id; return x; }); S.loaded.clients = true; ok(s); render(); }, fail);
     db.collection("payments").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.payments = m; ok(s); render(); }, fail);
     db.collection("deliveries").onSnapshot((s) => { const m = {}; s.docs.forEach((d) => (m[d.id] = d.data())); S.deliveries = m; ok(s); render(); }, fail);
+    db.collection("extras").onSnapshot((s) => { S.extras = s.docs.map((d) => { const x = { ...d.data() }; x.id = d.id; return x; }); render(); }, () => {});
     db.doc("settings/main").onSnapshot((d) => { if (d.exists) S.settings = { ...S.settings, ...d.data() }; render(); }, () => {});
   })();
 })();
