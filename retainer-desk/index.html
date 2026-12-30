@@ -50,7 +50,8 @@ main { padding-block: 20px 60px; display: grid; gap: 28px; }
 h2 { font-family: var(--f-display); font-size: 18px; margin: 0 0 10px; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-.stats.sum2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stats.sum2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) { .stats.sum2 { grid-template-columns: 1fr; } }
 .tile.big .val { font-size: 30px; }
 .tile.click { font: inherit; text-align: left; cursor: pointer; color: inherit; width: 100%; }
 .tile.click:hover { border-color: var(--accent); }
@@ -388,7 +389,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const t = today();
     const row = (p) => `<tr>
       <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a>${planChip(p.c)}</td>
-      <td>${fmtDate(p.due)}<div class="meta">${p.due === t ? "Today" : "Renewal " + daysBetween(p.due, t) + (daysBetween(p.due, t) === 1 ? " day" : " days") + " ago"}</div></td>
+      <td>${fmtDate(p.due)}<div class="meta">${p.due === t ? "Today" : p.due > t ? "In " + daysBetween(t, p.due) + (daysBetween(t, p.due) === 1 ? " day" : " days") : "Renewal " + daysBetween(p.due, t) + (daysBetween(p.due, t) === 1 ? " day" : " days") + " ago"}</div></td>
       <td class="num"><b>${money(p.balance)}</b>${p.partial ? `<div class="meta">${money(p.paid)} of ${money(p.amount)} received</div>` : ""}</td>
       <td>${esc(p.c.contact || "")}${p.c.phone ? `<div class="meta">${esc(p.c.phone)}</div>` : ""}</td>
       <td class="acts"><button class="btn sm" data-act="remind" data-c="${p.c.id}" data-k="${p.key}">Reminder</button><button class="btn sm primary" data-act="pay" data-c="${p.c.id}" data-k="${p.key}" data-write>Mark paid</button></td></tr>`;
@@ -409,7 +410,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       ps.forEach((p) => {
         const isFollow = c.active !== false && p.status !== "paid" && p.due <= horizon;
         if (p.status === "overdue") { overdue += p.balance; overdueN++; }
-        if (c.active !== false && p.key === ym && p.status !== "paid" && p.due <= t) { pendM += p.balance; pendMN++; pendList.push(p); }
+        if (c.active !== false && p.key === ym && p.status !== "paid") { pendM += p.balance; pendMN++; pendList.push(p); }
         if (c.active !== false && p.status === "overdue" && p.key < ym) earlierList.push(p);
         if (p.status === "soon" && p.due <= horizon) { soon += p.balance; soonN++; }
         if (p.key === ym && c.active !== false) { expected += p.amount; expectedN++; if (p.status === "paid") expectedPaid++; }
@@ -460,8 +461,9 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         const tr = (lbl, r) => `<tr><td>${lbl}</td>${RECEIVERS.map((n) => `<td class="num">${money(g(r, n))}</td>`).join("")}${hasNone ? `<td class="num">${money(g(r, "none"))}</td>` : ""}<td class="num"><b>${money(rowTot(r))}</b></td></tr>`;
         const colTot = (w) => g("ret", w) + g("ext", w);
         return `<section class="stats sum2" aria-label="Summary">
+          <div class="tile big target"><span class="lbl">Target · ${monthLong(ym)}</span><span class="val">${money(total + pendM)}</span><span class="sub">What we should get in total this month: received ${money(total)} + pending ${money(pendM)}</span>${total + pendM ? `<div class="prog done" style="margin-top:8px"><b style="width:${Math.round((total / (total + pendM)) * 100)}%"></b></div><span class="sub">${Math.round((total / (total + pendM)) * 100)}% received so far</span>` : ""}</div>
           <button type="button" class="tile big click ${S.ov === "rec" ? "on" : ""}" data-act="ov" data-k="rec" aria-expanded="${S.ov === "rec"}"><span class="lbl">Total received · ${monthLong(ym)}</span><span class="val">${money(total)}</span><span class="sub">Client retainers ${money(rowTot("ret"))} + extras ${money(rowTot("ext"))}</span><span class="more">${S.ov === "rec" ? "Hide details ▴" : "See who paid ▾"}</span></button>
-          <button type="button" class="tile big click ${pendM ? "alert" : ""} ${S.ov === "pend" ? "on" : ""}" data-act="ov" data-k="pend" aria-expanded="${S.ov === "pend"}"><span class="lbl">Retainers pending · ${monthLong(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Yet to receive from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " still pending from earlier months" : ""}</span><span class="more">${S.ov === "pend" ? "Hide list ▴" : "See which clients ▾"}</span></button>
+          <button type="button" class="tile big click ${pendM ? "alert" : ""} ${S.ov === "pend" ? "on" : ""}" data-act="ov" data-k="pend" aria-expanded="${S.ov === "pend"}"><span class="lbl">Retainers pending · ${monthLong(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Yet to receive from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " still pending from earlier months" : ""}</span><span class="more">${S.ov === "pend" ? "Hide list ▴" : "See which clients ▾"}</span></button>
         </section>
         ${S.ov === "rec" ? detailRec(ym) : S.ov === "pend" ? detailPend(ym, pendList, earlierList) : ""}
         <section><h2>Received in ${monthLong(ym)}, by account</h2>
