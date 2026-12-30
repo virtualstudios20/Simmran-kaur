@@ -415,6 +415,12 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <h2>Received by account <small>Retainers + extra payments in ${monthLong(ym)}</small></h2>
         <div class="stats accts">${acctTiles}</div>
       </section>
+      ${(() => {
+        const rec = receiptsIn(ym), tot = sumAmt(rec);
+        const rows = rec.map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${x.c ? `<a class="clink" href="#client-${x.c.id}">${esc(x.c.name)}</a>` : "Deleted client"}</td><td><b>${esc(x.what)}</b><div class="meta">${esc(x.detail)}</div></td><td>${esc(x.by || "Not recorded")}</td><td class="num"><b>${money(x.amount)}</b></td></tr>`).join("");
+        return `<section><h2>Money received · ${monthLong(ym)} <small>Every payment that came in this month, by the date it was received. An advance counts in full in the month it was paid.</small></h2>
+          <div class="panel">${rec.length ? `<div class="scroll"><table><thead><tr><th>Received on</th><th>Client</th><th>For</th><th>Received by</th><th class="num">Amount</th></tr></thead><tbody>${rows}<tr><td colspan="4"><b>Total received in ${monthLabel(ym)}</b></td><td class="num"><b>${money(tot)}</b></td></tr></tbody></table></div>` : `<div class="empty"><strong>Nothing received in ${monthLabel(ym)} yet</strong>Payments you mark as paid with a date in this month will be listed here.</div>`}</div></section>`;
+      })()}
       <section>
         <h2>Payments to follow up <small>Overdue, plus anything due in the next ${remindDays()} days</small></h2>
         <div class="panel">${follow.length ? `<div class="scroll"><table><thead><tr><th>Client</th><th class="num">Amount</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><strong>Nothing to chase</strong>${S.clients.length ? "Every client is paid up for now." : "Add a client to start tracking payments."}</div>`}</div>
@@ -469,11 +475,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     if (nx) ps.push(nx);
     ps = ps.reverse();
     const owed = ps.filter((p) => p.status === "overdue").reduce((a, p) => a + p.balance, 0);
-    const totalPaid = ps.reduce((a, p) => a + p.paid, 0);
+    const totalPaid = sumAmt(Object.values(S.payments).filter((x) => x.clientId === c.id && x.paidOn && x.paidOn <= t));
     const rows = ps.map((p) => `<tr>
       <td>${esc(p.label)}</td><td>${fmtDate(p.due)}</td>
       <td class="num">${money(p.amount)}</td>
-      <td class="num">${p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? "on " + fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}${p.pay.advance ? " · " + p.pay.advance.months + "-month advance" : ""}${p.pay.receivedBy ? "<br>Received by " + esc(p.pay.receivedBy) : ""}</div>` : "—"}</td>
+      <td class="num">${p.pay && p.pay.advance ? (() => { const g = advanceGroup(p.pay.advance.group); return g.docs[0] && g.docs[0].period === p.key ? `<b>${money(g.total)}</b><div class="meta">${p.pay.advance.months}-month advance on ${fmtDate(p.pay.paidOn)}${p.pay.receivedBy ? "<br>Received by " + esc(p.pay.receivedBy) : ""}</div>` : `<span class="meta">Included in advance<br>paid ${fmtDate(p.pay.paidOn)}</span>`; })() : p.pay ? money(p.paid) + `<div class="meta">${p.pay.paidOn ? "on " + fmtDate(p.pay.paidOn) : ""}${p.pay.method ? " · " + esc(p.pay.method) : ""}${p.pay.advance ? " · " + p.pay.advance.months + "-month advance" : ""}${p.pay.receivedBy ? "<br>Received by " + esc(p.pay.receivedBy) : ""}</div>` : "—"}</td>
       <td>${pill(p)}</td>
       <td class="acts">${p.status !== "paid" ? `<button class="btn sm" data-act="remind" data-c="${c.id}" data-k="${p.key}">Reminder</button>` : ""}<button class="btn sm ${p.pay ? "" : "primary"}" data-act="pay" data-c="${c.id}" data-k="${p.key}" data-write>${p.pay ? "Edit" : "Mark paid"}</button></td>
     </tr>`).join("");
@@ -638,6 +644,24 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
 
   const RECEIVERS = ["Simran Kaur", "Vigneshwaran"];
   const receiverSelect = (id, cur) => `<label class="f">Received by<select id="${id}" required><option value="" ${cur ? "" : "selected"} disabled>Choose who received it</option>${RECEIVERS.map((n) => `<option ${cur === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
+  function advanceGroup(grp) {
+    const docs = Object.entries(S.payments).filter(([, v]) => v.advance && v.advance.group === grp).map(([k, v]) => ({ k, ...v })).sort((a, b) => (a.period < b.period ? -1 : 1));
+    return { docs, total: sumAmt(docs) };
+  }
+  function receiptsIn(ym) {
+    const out = [], seen = new Set();
+    Object.entries(S.payments).forEach(([k, v]) => {
+      if ((v.paidOn || "").slice(0, 7) !== ym) return;
+      const c = S.clients.find((x) => x.id === v.clientId);
+      if (v.advance) {
+        if (seen.has(v.advance.group)) return; seen.add(v.advance.group);
+        const g = advanceGroup(v.advance.group), first = g.docs[0], last = g.docs[g.docs.length - 1];
+        out.push({ c, date: v.paidOn, amount: g.total, by: v.receivedBy, what: `${v.advance.months}-month advance`, detail: `Covers ${monthLabel(first.period)} – ${monthLabel(shiftYm(last.period, (Number(c && c.cycle) || 1) - 1))}`, key: k });
+      } else out.push({ c, date: v.paidOn, amount: Number(v.amount) || 0, by: v.receivedBy, what: "Retainer", detail: "For " + monthLabel(v.period), key: k });
+    });
+    S.extras.forEach((x) => { if ((x.date || "").slice(0, 7) === ym) out.push({ c: S.clients.find((y) => y.id === x.clientId), date: x.date, amount: Number(x.amount) || 0, by: x.receivedBy, what: x.type, detail: x.note || "Extra payment" }); });
+    return out.sort((a, b) => (a.date < b.date ? 1 : -1));
+  }
   function coverOptions(c) {
     const cyc = Number(c.cycle) || 1;
     return [1, 2, 3, 4, 6, 12].filter((m) => m % cyc === 0).map((m) => ({ n: m / cyc, label: m === cyc ? "Just this bill" : m + " months in advance" }));
