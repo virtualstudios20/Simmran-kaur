@@ -52,6 +52,7 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .stats.accts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .tile.muted .val { color: var(--muted); }
+.plansel { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); max-width: 100%; }
 .plan { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
 .plan.adv { background: var(--accent-soft); color: var(--accent); }
 .xitem { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -187,7 +188,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   const monthLong = (ym) => parse(ym + "-01").toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   const fmtDate = (s) => parse(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const PLANS = { 1: "Monthly", 2: "Every 2 months", 3: "Quarterly (every 3 months)", 4: "Every 4 months", 6: "Every 6 months", 12: "Yearly" };
+  const PLANS = { 1: "Monthly", 2: "Every 2 months", 3: "Quarterly (every 3 months)", 4: "Every 4 months", 6: "Every 6 months (half-yearly)", 12: "Yearly (1 year)" };
+  const planSelect = (c) => `<select class="plansel" data-plan="${c.id}" aria-label="How often ${esc(c.name)} pays" data-write>${Object.entries(PLANS).map(([k, v]) => `<option value="${k}" ${Number(c.cycle) === Number(k) ? "selected" : ""}>${v}</option>`).join("")}</select>`;
   const planShort = (c) => ({ 1: "Monthly", 2: "Every 2 mo", 3: "Every 3 mo", 4: "Every 4 mo", 6: "Every 6 mo", 12: "Yearly" }[c.cycle] || "Every " + c.cycle + " mo");
   function money(n) {
     const cur = S.settings.currency || "INR";
@@ -348,6 +350,12 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   }
   function closeModal() { $("#overlay").hidden = true; $("#sheet").innerHTML = ""; }
   $("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") closeModal(); });
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest && e.target.closest("select[data-plan]"); if (!sel) return;
+    const c = S.clients.find((x) => x.id === sel.dataset.plan); if (!c) return;
+    const d = { ...c }; delete d.id; d.cycle = Number(sel.value);
+    save("clients/" + c.id, d).then((ok) => ok && toast(c.name + ": " + PLANS[d.cycle] + ". Check the amount per bill matches."));
+  });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#overlay").hidden) closeModal(); });
   const modalHead = (t) => `<header><h3>${esc(t)}</h3><button class="iconbtn" data-act="close" aria-label="Close">×</button></header>`;
 
@@ -466,7 +474,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       const statusHtml = cs.status === "overdue" ? `<span class="pill p-overdue">${money(cs.owed)} overdue</span>` : `<span class="pill p-${cs.status}">${cs.status === "paid" ? "Paid up" : pillText[cs.status]}</span>`;
       return `<tr>
         <td><a class="clink" href="#client-${c.id}">${esc(c.name)}</a>${planChip(c)}${advChip(c)}${c.contact ? `<div class="meta">${esc(c.contact)}</div>` : ""}</td>
-        <td>${planShort(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
+        <td>${planSelect(c)}<div class="meta">Renews on the ${ordinal(parse(c.startDate || today()).getDate())}</div></td>
         <td class="num">${money(c.amount)}</td>
         <td>${nx ? `<b>${fmtDate(nx.due)}</b>${nx.due > today() && (advanceInfo(c) || nx.status !== "overdue") ? "" : ""}` : "—"}${(() => { const a = advanceInfo(c); return a ? `<div class="meta">Paid up to ${a.until.label.split(" – ").pop()}</div>` : ""; })()}</td>
         <td>${statusHtml}</td>
@@ -510,7 +518,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <a class="back" href="#clients">← All clients</a>
       <div class="bar"><h1>${esc(c.name)}</h1>${monthSwitch()}</div>
       <div class="detail-head">
-        <div class="meta">${planChip(c)} ${PLANS[c.cycle] || "Every " + c.cycle + " months"} · ${money(c.amount)} per bill · renews on the ${ordinal(parse(c.startDate || today()).getDate())}${c.active === false ? " · <b>Paused</b>" : ""}</div>
+        <div class="meta">Pays: ${planSelect(c)} · ${money(c.amount)} per bill · renews on the ${ordinal(parse(c.startDate || today()).getDate())}${c.active === false ? " · <b>Paused</b>" : ""}</div>
         ${(() => { const a = advanceInfo(c), nr = c.active === false ? null : nextUnpaid(c); return `<div class="meta">${a ? `<b style="color:var(--accent)">${a.months} months paid in advance</b> on ${fmtDate(a.paidOn)}, covering up to ${a.until.label}. ` : ""}${nr ? `Next renewal: <b style="color:var(--ink)">${fmtDate(nr.due)}</b>` : ""}</div>`; })()}
         <div class="acts" data-write><button class="btn" data-act="edit-client" data-c="${c.id}">Edit client</button><button class="btn" data-act="toggle-active" data-c="${c.id}">${c.active === false ? "Resume" : "Pause"}</button><button class="btn danger" data-act="delete-client" data-c="${c.id}">Delete</button></div>
       </div>
