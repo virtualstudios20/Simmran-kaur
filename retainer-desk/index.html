@@ -52,6 +52,10 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .stats.sum2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tile.big .val { font-size: 30px; }
+.tile.click { font: inherit; text-align: left; cursor: pointer; color: inherit; width: 100%; }
+.tile.click:hover { border-color: var(--accent); }
+.tile.click.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.tile .more { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
 .stats.accts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .tile.muted .val { color: var(--muted); }
 .plansel { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); max-width: 100%; }
@@ -120,6 +124,7 @@ td.acts .btn + .btn { margin-left: 6px; }
 .back:hover { color: var(--accent); }
 /* modal */
 .overlay { position: fixed; inset: 0; background: rgba(10,20,30,.45); display: grid; place-items: center; z-index: 50; padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.overlay[hidden] { display: none; }
 .sheet { background: var(--surface); color: var(--ink); border-radius: 14px; width: min(560px, 100%); max-height: 100%; overflow: auto; box-shadow: var(--shadow); border: 1px solid var(--line); }
 .sheet header { padding: 16px 20px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .sheet header h3 { font-family: var(--f-display); font-size: 19px; margin: 0; }
@@ -373,18 +378,39 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return S.stale ? `<p class="notice">Can't reach your saved data right now. What you see may be out of date.</p>` : "";
   }
 
+  function detailRec(ym) {
+        const rec = receiptsIn(ym), tot = sumAmt(rec);
+        const rows = rec.map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${x.c ? `<a class="clink" href="#client-${x.c.id}">${esc(x.c.name)}</a>` : "Deleted client"}</td><td><b>${esc(x.what)}</b><div class="meta">${esc(x.detail)}</div></td><td>${esc(x.by || "Not recorded")}</td><td class="num"><b>${money(x.amount)}</b></td></tr>`).join("");
+        return `<section id="ov-detail"><h2>Total received · ${monthLong(ym)} <small>Who paid, how much, when and into whose account · earliest first</small></h2>
+          <div class="panel">${rec.length ? `<div class="scroll"><table><thead><tr><th>Received on</th><th>Client</th><th>For</th><th>Received by</th><th class="num">Amount</th></tr></thead><tbody>${rows}<tr><td colspan="4"><b>Total received in ${monthLabel(ym)}</b></td><td class="num"><b>${money(tot)}</b></td></tr></tbody></table></div>` : `<div class="empty"><strong>Nothing received in ${monthLabel(ym)} yet</strong>Payments you mark as paid with a date in this month will be listed here.</div>`}</div></section>`;
+      }
+  function detailPend(ym, list, earlier) {
+    const t = today();
+    const row = (p) => `<tr>
+      <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a>${planChip(p.c)}</td>
+      <td>${fmtDate(p.due)}<div class="meta">${p.due === t ? "Today" : "Renewal " + daysBetween(p.due, t) + (daysBetween(p.due, t) === 1 ? " day" : " days") + " ago"}</div></td>
+      <td class="num"><b>${money(p.balance)}</b>${p.partial ? `<div class="meta">${money(p.paid)} of ${money(p.amount)} received</div>` : ""}</td>
+      <td>${esc(p.c.contact || "")}${p.c.phone ? `<div class="meta">${esc(p.c.phone)}</div>` : ""}</td>
+      <td class="acts"><button class="btn sm" data-act="remind" data-c="${p.c.id}" data-k="${p.key}">Reminder</button><button class="btn sm primary" data-act="pay" data-c="${p.c.id}" data-k="${p.key}" data-write>Mark paid</button></td></tr>`;
+    const head = `<thead><tr><th>Client</th><th>Renewal date</th><th class="num">Pending</th><th>Contact</th><th></th></tr></thead>`;
+    return `<section id="ov-detail"><h2>Retainers pending · ${monthLong(ym)} <small>${list.length} ${list.length === 1 ? "client" : "clients"} · ${money(sumAmt(list.map((p) => ({ amount: p.balance }))))} yet to receive · by renewal date</small></h2>
+      <div class="panel">${list.length ? `<div class="scroll"><table>${head}<tbody>${list.map(row).join("")}</tbody></table></div>` : `<div class="empty"><strong>Nothing pending</strong>Every renewal so far in ${monthLabel(ym)} has been received.</div>`}</div>
+      ${earlier.length ? `<h2 style="margin-top:16px">Still pending from earlier months <small>${money(sumAmt(earlier.map((p) => ({ amount: p.balance }))))}</small></h2><div class="panel"><div class="scroll"><table>${head}<tbody>${earlier.map(row).join("")}</tbody></table></div></div>` : ""}
+    </section>`;
+  }
   function viewOverview() {
     const t = today(), ym = S.month, horizon = addDays(t, remindDays());
     const active = S.clients.filter((c) => c.active !== false);
     let pendM = 0, pendMN = 0, overdue = 0, overdueN = 0, soon = 0, soonN = 0, expected = 0, expectedN = 0, expectedPaid = 0, collected = 0;
-    const follow = [];
+    const follow = [], pendList = [], earlierList = [];
     S.clients.forEach((c) => {
       const monthEnd = addDays(addMonths(ym + "-01", 1), -1);
       const ps = periods(c, monthEnd > horizon ? monthEnd : horizon);
       ps.forEach((p) => {
         const isFollow = c.active !== false && p.status !== "paid" && p.due <= horizon;
         if (p.status === "overdue") { overdue += p.balance; overdueN++; }
-        if (c.active !== false && p.key === ym && p.status !== "paid" && p.due <= t) { pendM += p.balance; pendMN++; }
+        if (c.active !== false && p.key === ym && p.status !== "paid" && p.due <= t) { pendM += p.balance; pendMN++; pendList.push(p); }
+        if (c.active !== false && p.status === "overdue" && p.key < ym) earlierList.push(p);
         if (p.status === "soon" && p.due <= horizon) { soon += p.balance; soonN++; }
         if (p.key === ym && c.active !== false) { expected += p.amount; expectedN++; if (p.status === "paid") expectedPaid++; }
         if (isFollow) follow.push(p);
@@ -404,6 +430,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     const monthExtras = S.extras.filter((x) => (x.date || "").slice(0, 7) === ym);
     const extrasAmt = sumAmt(monthExtras);
     follow.sort((a, b) => (a.due < b.due ? -1 : 1));
+    pendList.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : String(a.c.name).localeCompare(String(b.c.name))));
+    earlierList.sort((a, b) => (a.due < b.due ? -1 : 1));
 
     const rows = follow.map((p) => `<tr>
       <td><a class="clink" href="#client-${p.c.id}">${esc(p.c.name)}</a>${planChip(p.c)}<div class="meta">${esc(p.label)} · renewal ${fmtDate(p.due)}</div></td>
@@ -432,9 +460,10 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         const tr = (lbl, r) => `<tr><td>${lbl}</td>${RECEIVERS.map((n) => `<td class="num">${money(g(r, n))}</td>`).join("")}${hasNone ? `<td class="num">${money(g(r, "none"))}</td>` : ""}<td class="num"><b>${money(rowTot(r))}</b></td></tr>`;
         const colTot = (w) => g("ret", w) + g("ext", w);
         return `<section class="stats sum2" aria-label="Summary">
-          <div class="tile big"><span class="lbl">Total received · ${monthLong(ym)}</span><span class="val">${money(total)}</span><span class="sub">Client retainers ${money(rowTot("ret"))} + extras ${money(rowTot("ext"))}</span></div>
-          <div class="tile big ${pendM ? "alert" : ""}"><span class="lbl">Retainers pending · ${monthLong(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Yet to receive from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " still pending from earlier months" : ""}</span></div>
+          <button type="button" class="tile big click ${S.ov === "rec" ? "on" : ""}" data-act="ov" data-k="rec" aria-expanded="${S.ov === "rec"}"><span class="lbl">Total received · ${monthLong(ym)}</span><span class="val">${money(total)}</span><span class="sub">Client retainers ${money(rowTot("ret"))} + extras ${money(rowTot("ext"))}</span><span class="more">${S.ov === "rec" ? "Hide details ▴" : "See who paid ▾"}</span></button>
+          <button type="button" class="tile big click ${pendM ? "alert" : ""} ${S.ov === "pend" ? "on" : ""}" data-act="ov" data-k="pend" aria-expanded="${S.ov === "pend"}"><span class="lbl">Retainers pending · ${monthLong(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Yet to receive from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " still pending from earlier months" : ""}</span><span class="more">${S.ov === "pend" ? "Hide list ▴" : "See which clients ▾"}</span></button>
         </section>
+        ${S.ov === "rec" ? detailRec(ym) : S.ov === "pend" ? detailPend(ym, pendList, earlierList) : ""}
         <section><h2>Received in ${monthLong(ym)}, by account</h2>
           <div class="panel"><div class="scroll"><table><thead><tr><th></th>${th}</tr></thead><tbody>
             ${tr("Client retainers", "ret")}
@@ -444,12 +473,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
           ${hasNone ? `<div class="meta" style="padding:10px 12px;border-top:1px solid var(--line)">"Name not chosen" means the payment was saved without picking Simran Kaur or Vigneshwaran${noName.length ? " (" + noName.map(esc).join(", ") + ")" : ""}. Open that client, click <b>Edit</b> on the payment and choose who received it.</div>` : ""}</div>
         </section>`;
       })()}
-      ${(() => {
-        const rec = receiptsIn(ym), tot = sumAmt(rec);
-        const rows = rec.map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${x.c ? `<a class="clink" href="#client-${x.c.id}">${esc(x.c.name)}</a>` : "Deleted client"}</td><td><b>${esc(x.what)}</b><div class="meta">${esc(x.detail)}</div></td><td>${esc(x.by || "Not recorded")}</td><td class="num"><b>${money(x.amount)}</b></td></tr>`).join("");
-        return `<section><h2>Payment details · ${monthLong(ym)} <small>Each payment that adds up to the total above. A 3-month payment counts in full in the month it was received.</small></h2>
-          <div class="panel">${rec.length ? `<div class="scroll"><table><thead><tr><th>Received on</th><th>Client</th><th>For</th><th>Received by</th><th class="num">Amount</th></tr></thead><tbody>${rows}<tr><td colspan="4"><b>Total received in ${monthLabel(ym)}</b></td><td class="num"><b>${money(tot)}</b></td></tr></tbody></table></div>` : `<div class="empty"><strong>Nothing received in ${monthLabel(ym)} yet</strong>Payments you mark as paid with a date in this month will be listed here.</div>`}</div></section>`;
-      })()}
+
       ${(() => {
         const adv = active.map((c) => ({ c, a: advanceInfo(c) })).filter((x) => x.a).sort((x, y) => ((x.a.next ? x.a.next.due : "9") < (y.a.next ? y.a.next.due : "9") ? -1 : 1));
         if (!adv.length) return "";
@@ -803,6 +827,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       case "extra": extraModal(cid); break;
       case "extra-del": remove("extras/" + b.dataset.x).then((ok) => ok && toast("Extra payment deleted")); break;
       case "remind": remindModal(cid, b.dataset.k); break;
+      case "ov": S.ov = S.ov === b.dataset.k ? null : b.dataset.k; render(); if (S.ov) setTimeout(() => { const d = document.getElementById("ov-detail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, 30); break;
       case "deliv": bumpDeliv(cid, b.dataset.d, Number(b.dataset.n)); break;
       case "toggle-active": if (c) { const d = { ...c }; delete d.id; const resume = c.active === false; d.active = resume; if (resume) delete d.pausedOn; else d.pausedOn = today(); save("clients/" + c.id, d).then((ok) => ok && toast(resume ? "Client resumed" : "Client paused")); } break;
       case "delete-client": if (c) confirmModal("Delete " + c.name + "?", "This removes the client, their payment records and deliverable history. It can't be undone. To stop tracking without losing history, use <b>Pause</b> instead.", "Delete client", async () => { await deleteClientData(c); location.hash = "clients"; toast("Client deleted"); }); break;
