@@ -50,6 +50,8 @@ main { padding-block: 20px 60px; display: grid; gap: 28px; }
 h2 { font-family: var(--f-display); font-size: 18px; margin: 0 0 10px; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.stats.sum2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tile.big .val { font-size: 30px; }
 .stats.accts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .tile.muted .val { color: var(--muted); }
 .plansel { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); max-width: 100%; }
@@ -416,21 +418,36 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return `
       <div class="bar"><h1>Overview</h1>${monthSwitch()}<button class="btn primary" data-act="new-client" data-write>+ Add client</button></div>
       ${staleNote()}${exampleBanner()}
-      <section class="stats" aria-label="Summary">
-        <div class="tile ${pendM ? "alert" : ""}"><span class="lbl">Yet to receive · ${monthLabel(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Balance pending from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " from earlier months" : ""}</span></div>
-        <div class="tile"><span class="lbl">Due in next ${remindDays()} days</span><span class="val">${money(soon)}</span><span class="sub">${soonN} ${soonN === 1 ? "payment" : "payments"}</span></div>
-        <div class="tile"><span class="lbl">Collected · ${monthLabel(ym)}</span><span class="val">${money(collected)}</span><span class="sub">${whoLine}</span></div>
-        <div class="tile"><span class="lbl">Billed · ${monthLabel(ym)}</span><span class="val">${money(expected)}</span><span class="sub">${expectedPaid} of ${expectedN} invoices paid</span></div>
-        <div class="tile"><span class="lbl">Extras · ${monthLabel(ym)}</span><span class="val">${money(extrasAmt)}</span><span class="sub">${monthExtras.length ? monthExtras.length + " ad campaign, shoot or other" : "Ad campaigns, shoots and more"}</span></div>
-      </section>
-      <section>
-        <h2>Received by account <small>Retainers + extra payments in ${monthLong(ym)}</small></h2>
-        <div class="stats accts">${acctTiles}</div>
-      </section>
+      ${(() => {
+        const inM = (d) => (d || "").slice(0, 7) === ym;
+        const cell = { ret: {}, ext: {} }; let noName = [];
+        Object.values(S.payments).forEach((p) => { if (!inM(p.paidOn)) return; const w = RECEIVERS.includes(p.receivedBy) ? p.receivedBy : "none"; cell.ret[w] = (cell.ret[w] || 0) + (Number(p.amount) || 0); if (w === "none" && Number(p.amount)) noName.push(S.clients.find((c) => c.id === p.clientId)); });
+        S.extras.forEach((x) => { if (!inM(x.date)) return; const w = RECEIVERS.includes(x.receivedBy) ? x.receivedBy : "none"; cell.ext[w] = (cell.ext[w] || 0) + (Number(x.amount) || 0); if (w === "none" && Number(x.amount)) noName.push(S.clients.find((c) => c.id === x.clientId)); });
+        const g = (r, w) => cell[r][w] || 0;
+        const rowTot = (r) => Object.values(cell[r]).reduce((a, b) => a + b, 0);
+        const total = rowTot("ret") + rowTot("ext");
+        const hasNone = g("ret", "none") || g("ext", "none");
+        noName = [...new Set(noName.filter(Boolean).map((c) => c.name))];
+        const th = RECEIVERS.map((n) => `<th class="num">${esc(n)}'s account</th>`).join("") + (hasNone ? `<th class="num">Name not chosen</th>` : "") + `<th class="num">Total</th>`;
+        const tr = (lbl, r) => `<tr><td>${lbl}</td>${RECEIVERS.map((n) => `<td class="num">${money(g(r, n))}</td>`).join("")}${hasNone ? `<td class="num">${money(g(r, "none"))}</td>` : ""}<td class="num"><b>${money(rowTot(r))}</b></td></tr>`;
+        const colTot = (w) => g("ret", w) + g("ext", w);
+        return `<section class="stats sum2" aria-label="Summary">
+          <div class="tile big"><span class="lbl">Total received · ${monthLong(ym)}</span><span class="val">${money(total)}</span><span class="sub">Client retainers ${money(rowTot("ret"))} + extras ${money(rowTot("ext"))}</span></div>
+          <div class="tile big ${pendM ? "alert" : ""}"><span class="lbl">Retainers pending · ${monthLong(ym)}</span><span class="val">${money(pendM)}</span><span class="sub">${pendMN ? "Yet to receive from " + pendMN + (pendMN === 1 ? " client" : " clients") : "All renewals so far received"}${overdue - pendM > 0 ? " · + " + money(overdue - pendM) + " still pending from earlier months" : ""}</span></div>
+        </section>
+        <section><h2>Received in ${monthLong(ym)}, by account</h2>
+          <div class="panel"><div class="scroll"><table><thead><tr><th></th>${th}</tr></thead><tbody>
+            ${tr("Client retainers", "ret")}
+            ${tr("Extras <span class='meta'>(ad campaigns, shoots, other)</span>", "ext")}
+            <tr><td><b>Total received</b></td>${RECEIVERS.map((n) => `<td class="num"><b>${money(colTot(n))}</b></td>`).join("")}${hasNone ? `<td class="num"><b>${money(colTot("none"))}</b></td>` : ""}<td class="num"><b>${money(total)}</b></td></tr>
+          </tbody></table></div>
+          ${hasNone ? `<div class="meta" style="padding:10px 12px;border-top:1px solid var(--line)">"Name not chosen" means the payment was saved without picking Simran Kaur or Vigneshwaran${noName.length ? " (" + noName.map(esc).join(", ") + ")" : ""}. Open that client, click <b>Edit</b> on the payment and choose who received it.</div>` : ""}</div>
+        </section>`;
+      })()}
       ${(() => {
         const rec = receiptsIn(ym), tot = sumAmt(rec);
         const rows = rec.map((x) => `<tr><td>${fmtDate(x.date)}</td><td>${x.c ? `<a class="clink" href="#client-${x.c.id}">${esc(x.c.name)}</a>` : "Deleted client"}</td><td><b>${esc(x.what)}</b><div class="meta">${esc(x.detail)}</div></td><td>${esc(x.by || "Not recorded")}</td><td class="num"><b>${money(x.amount)}</b></td></tr>`).join("");
-        return `<section><h2>Money received · ${monthLong(ym)} <small>Every payment that came in this month, by the date it was received. An advance counts in full in the month it was paid.</small></h2>
+        return `<section><h2>Payment details · ${monthLong(ym)} <small>Each payment that adds up to the total above. A 3-month payment counts in full in the month it was received.</small></h2>
           <div class="panel">${rec.length ? `<div class="scroll"><table><thead><tr><th>Received on</th><th>Client</th><th>For</th><th>Received by</th><th class="num">Amount</th></tr></thead><tbody>${rows}<tr><td colspan="4"><b>Total received in ${monthLabel(ym)}</b></td><td class="num"><b>${money(tot)}</b></td></tr></tbody></table></div>` : `<div class="empty"><strong>Nothing received in ${monthLabel(ym)} yet</strong>Payments you mark as paid with a date in this month will be listed here.</div>`}</div></section>`;
       })()}
       ${(() => {
