@@ -86,6 +86,17 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .act b { color: var(--ink); font-weight: 600; }
 .act .stale, .act .stale b { color: var(--amber); }
 .lastc { font-size: 13px; display: grid; gap: 2px; }
+.wstrip { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, .8fr) minmax(200px, 2fr) auto; gap: 14px; align-items: start; border-top: 1px dashed var(--line); padding-top: 10px; font-size: 13px; }
+.wstrip .t { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+.wstrip .r { color: var(--reel); font-weight: 600; } .wstrip .p { color: var(--post); font-weight: 600; } .wstrip .ok { color: var(--green); font-weight: 600; }
+.wstrip .ntext { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.wstrip .wbtn { align-self: center; }
+.wcard .wstrip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wcard .wstrip .wnote, .wcard .wstrip .wbtn { grid-column: 1 / -1; }
+@media (max-width: 760px) { .wstrip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .wstrip .wnote, .wstrip .wbtn { grid-column: 1 / -1; } }
+.xrow { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.xrow:last-child { border-bottom: none; }
+.xrow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lastc .t { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
 .lastc .bad { color: var(--red); font-weight: 600; }
 .lastc .ok { color: var(--green); font-weight: 600; }
@@ -142,6 +153,7 @@ td.acts .btn + .btn { margin-left: 6px; }
 .titem .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* modal */
 .overlay { position: fixed; inset: 0; background: rgba(12,12,24,.5); display: grid; place-items: center; z-index: 50; padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.overlay[hidden] { display: none; }
 .sheet { background: var(--surface); color: var(--ink); border-radius: 14px; width: min(600px, 100%); max-height: 100%; overflow: auto; border: 1px solid var(--line); }
 .sheet header { padding: 16px 20px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .sheet header h3 { font-family: var(--f-display); font-size: 18px; margin: 0; overflow-wrap: anywhere; }
@@ -264,7 +276,25 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     else if (daysLeft <= 5) status = "atrisk";
     else if (pct < elapsed - 0.15) status = "behind";
     else status = "ontrack";
-    return { ...cy, key: k, path, reels, posts, tr, tp, tgt, done, pct, daysLeft, status, over, notStarted: !!c.startDate && c.startDate >= cy.renew };
+    const shotReels = Number(doc.shotReels) || 0, shotPosts = Number(doc.shotPosts) || 0;
+    const pl = planOf(c), shoots = pl.shoots, notes = pl.notes;
+    return { ...cy, key: k, path, raw: doc, shotReels, shotPosts, toShootR: Math.max(0, tr - shotReels), toShootP: Math.max(0, tp - shotPosts), shoots, notes, reels, posts, tr, tp, tgt, done, pct, daysLeft, status, over, notStarted: !!c.startDate && c.startDate >= cy.renew };
+  }
+  // Shoot dates and daily notes belong to the client, not to one cycle, so they carry across renewals.
+  // They live next to the cycle docs (same collection, key "<client>_plan") so team members can write them.
+  function planOf(c) {
+    const m = memberOf(c), acct = m && m.accountId, k = c.id + "_plan";
+    const path = acct ? "work/" + acct + "/cycles/" + k : "cycles/" + k;
+    const doc = pending[path] || (acct && S.work[acct] && S.work[acct][k]) || S.cycles[k] || {};
+    return { path, raw: doc,
+      shoots: Array.isArray(doc.shoots) ? [...doc.shoots].sort((a, b) => (a.date < b.date ? -1 : 1)) : [],
+      notes: Array.isArray(doc.notes) ? [...doc.notes].sort((a, b) => (a.at < b.at ? 1 : -1)) : [] };
+  }
+  function writePlan(c, patch) {
+    const pl = planOf(c);
+    const doc = { ...pl.raw, clientId: c.id, memberId: c.memberId || "", kind: "plan", shoots: pl.shoots, notes: pl.notes, ...patch };
+    delete doc.updatedAt;
+    pending[pl.path] = doc; queue(pl.path); render();
   }
   // Work left undone in the cycle before the one on screen. It is shown separately and never added to the new cycle.
   function lastCycle(c) {
@@ -315,10 +345,16 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
   }
   function mayCount(c) { return S.isAdmin || (!!myMember() && c.memberId === myMember().id); }
   function myMember() { return S.myId ? S.team.find((m) => m.accountId === S.myId) || null : null; }
+  function writeCycle(c, d, patch) {
+    const doc = { ...d.raw, clientId: c.id, memberId: c.memberId || "", start: d.start, renew: d.renew, reels: d.reels, posts: d.posts, ...patch };
+    delete doc.updatedAt;
+    pending[d.path] = doc; queue(d.path); render();
+  }
   function bump(cid, field, n, absolute) {
     const c = S.clients.find((x) => x.id === cid); if (!c || !mayCount(c)) return;
     const d = cycleData(c, S.offset);
-    const doc = { clientId: cid, memberId: c.memberId || "", start: d.start, renew: d.renew, reels: d.reels, posts: d.posts };
+    const doc = { ...d.raw, clientId: cid, memberId: c.memberId || "", start: d.start, renew: d.renew, reels: d.reels, posts: d.posts };
+    delete doc.updatedAt;
     doc[field] = Math.max(0, Math.min(999, absolute ? n : doc[field] + n));
     if (doc[field] === d[field]) { render(); return; }
     pending[d.path] = doc; queue(d.path); render();
@@ -459,7 +495,70 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       ${counter(c, d, "reels")}
       ${counter(c, d, "posts")}
       <div class="st"><span class="pill p-${d.status}">${statusText(d)}</span></div>
+      ${workStrip(c, d)}
     </div>`;
+  }
+  function shootsText(d) {
+    const t = today(), up = d.shoots.filter((x) => x.date >= t), past = d.shoots.filter((x) => x.date < t);
+    if (!d.shoots.length) return `<span class="meta">No shoot planned</span>`;
+    return (up.length ? up.map((x) => `<b>${fmt(x.date)}</b>`).join(", ") : "") + (past.length ? `<span class="meta">${up.length ? " · " : ""}last: ${fmt(past[past.length - 1].date)}</span>` : "");
+  }
+  function toShootText(d) {
+    if (!d.tr && !d.tp) return `<span class="meta">—</span>`;
+    if (!d.toShootR && !d.toShootP) return `<span class="ok">All shot</span>`;
+    return `<span class="r">${d.toShootR} ${d.toShootR === 1 ? "reel" : "reels"}</span> · <span class="p">${d.toShootP} ${d.toShootP === 1 ? "post" : "posts"}</span>`;
+  }
+  function workStrip(c, d) {
+    const n = d.notes[0];
+    return `<div class="wstrip">
+      <div><span class="t">Shoots planned</span><div>${shootsText(d)}</div></div>
+      <div><span class="t">Yet to shoot</span><div>${toShootText(d)}</div></div>
+      <div class="wnote"><span class="t">Latest note</span>${n ? `<div class="ntext">${esc(n.text)}</div><span class="meta">${esc(n.by || "")}${n.by ? " · " : ""}${(whenText(n.at) || {}).label || ""}${d.notes.length > 1 ? " · " + d.notes.length + " notes" : ""}</span>` : `<span class="meta">No notes yet</span>`}</div>
+      <div class="wbtn"><button class="btn sm" data-act="work" data-c="${c.id}">${mayCount(c) ? "Update shoots & notes" : "View shoots & notes"}</button></div>
+    </div>`;
+  }
+  function workModal(cid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c) return;
+    const d = cycleData(c, S.offset), can = mayCount(c), t = today();
+    const me = S.isAdmin ? "Owner" : (myMember() ? myMember().name : "");
+    const shootRows = d.shoots.map((x) => `<div class="xrow"><div class="grow"><b>${fmtY(x.date)}</b>${x.date < t ? ' <span class="meta">(done)</span>' : ""}${x.note ? `<div class="meta">${esc(x.note)}</div>` : ""}</div>${can ? `<button class="btn sm danger" data-act="shoot-del" data-c="${c.id}" data-x="${esc(x.id)}">Remove</button>` : ""}</div>`).join("");
+    const noteRows = d.notes.map((x) => `<div class="xrow"><div class="grow"><div style="white-space:pre-wrap">${esc(x.text)}</div><span class="meta">${esc(x.by || "")}${x.by ? " · " : ""}${new Date(x.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span></div>${can ? `<button class="btn sm danger" data-act="note-del" data-c="${c.id}" data-x="${esc(x.id)}">Delete</button>` : ""}</div>`).join("");
+    openModal(`${head(c.name + " · shoots & notes")}
+      <div class="body">
+        <p class="meta" style="margin:0">This cycle: ${fmt(d.start)} → ${fmt(d.renew)} · target ${d.tr} reels + ${d.tp} posts</p>
+        <div><b>Yet to shoot</b>
+          <div class="grid2" style="margin-top:6px">
+            <label class="f">Reels shot so far<input id="w-sr" type="number" min="0" max="999" value="${d.shotReels}" ${can ? "" : "disabled"}><span class="hint">${d.toShootR} of ${d.tr} reels yet to shoot</span></label>
+            <label class="f">Posts shot so far<input id="w-sp" type="number" min="0" max="999" value="${d.shotPosts}" ${can ? "" : "disabled"}><span class="hint">${d.toShootP} of ${d.tp} posts yet to shoot</span></label>
+          </div></div>
+        <div><b>Shoot dates</b>
+          ${shootRows ? `<div class="panel" style="margin-top:6px">${shootRows}</div>` : `<p class="meta" style="margin:4px 0 0">No shoot planned yet.</p>`}
+          ${can ? `<div class="grid2" style="margin-top:8px"><label class="f">Shoot date<input id="w-sd" type="date" value="${t}"></label><label class="f">What's being shot (optional)<input id="w-sn" placeholder="e.g. 4 reels at the salon"></label></div><button class="btn sm" data-act="shoot-add" data-c="${c.id}" style="margin-top:6px">+ Add shoot date</button>` : ""}
+        </div>
+        <div><b>Notes</b> <span class="meta">what's done, what's pending, anything to follow up</span>
+          ${can ? `<label class="f" style="margin-top:6px"><textarea id="w-note" rows="3" placeholder="e.g. 2 reels edited, waiting for client approval. Product photos pending from client."></textarea></label><button class="btn sm primary" data-act="note-add" data-c="${c.id}" style="margin-top:6px">Add note${me ? " as " + esc(me) : ""}</button>` : ""}
+          ${noteRows ? `<div class="panel" style="margin-top:8px">${noteRows}</div>` : `<p class="meta" style="margin:4px 0 0">No notes yet.</p>`}
+        </div>
+      </div>
+      <footer><button class="btn" data-act="close">Close</button></footer>`, () => {
+      if (!can) return;
+      const setShot = () => {
+        const dd = cycleData(c, S.offset);
+        const sr = Math.max(0, Math.min(999, Number($("#w-sr").value) || 0)), sp = Math.max(0, Math.min(999, Number($("#w-sp").value) || 0));
+        if (sr !== dd.shotReels || sp !== dd.shotPosts) { writeCycle(c, dd, { shotReels: sr, shotPosts: sp }); workModal(cid); }
+      };
+      $("#w-sr").addEventListener("change", setShot); $("#w-sp").addEventListener("change", setShot);
+    });
+  }
+  function workAction(act, cid, xid) {
+    const c = S.clients.find((x) => x.id === cid); if (!c || !mayCount(c)) return;
+    const d = cycleData(c, S.offset);
+    const me = S.isAdmin ? "Owner" : (myMember() ? myMember().name : "");
+    if (act === "shoot-add") { const date = $("#w-sd").value; if (!date) return toast("Pick a shoot date"); writePlan(c, { shoots: [...d.shoots, { id: uid("s"), date, note: $("#w-sn").value.trim() }] }); toast("Shoot date added"); }
+    if (act === "shoot-del") writePlan(c, { shoots: d.shoots.filter((x) => x.id !== xid) });
+    if (act === "note-add") { const text = $("#w-note").value.trim(); if (!text) return toast("Write a note first"); writePlan(c, { notes: [{ id: uid("n"), at: new Date().toISOString(), by: me, text }, ...d.notes].slice(0, 200) }); toast("Note added"); }
+    if (act === "note-del") writePlan(c, { notes: d.notes.filter((x) => x.id !== xid) });
+    workModal(cid);
   }
 
   function viewTeam() {
@@ -545,6 +644,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <div class="wtop"><div class="who"><b class="wname">${esc(c.name)}</b><span class="meta">${fmt(d.start)} → ${fmt(d.renew)} · ${d.over ? "cycle ended" : d.daysLeft === 0 ? "renews today" : `finish by ${fmt(d.renew)}, ${d.daysLeft} ${d.daysLeft === 1 ? "day" : "days"} left`}</span></div><span class="pill p-${d.status}">${statusText(d)}</span></div>
       ${bigCounter(c, d, "reels")}
       ${bigCounter(c, d, "posts")}
+      ${workStrip(c, d)}
       ${c.notes ? `<div class="meta" style="white-space:pre-wrap">${esc(c.notes)}</div>` : ""}
     </article>`).join("");
     return `
@@ -738,6 +838,8 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       case "change-me": if (!S.isAdmin) { if (S.myId) remove("work/" + S.myId); break; }
         S.me = ""; try { localStorage.removeItem("smt-me"); } catch (err) {} render(); break;
       case "client": clientModal(b.dataset.c); break;
+      case "work": workModal(b.dataset.c); break;
+      case "shoot-add": case "shoot-del": case "note-add": case "note-del": workAction(b.dataset.act, b.dataset.c, b.dataset.x); break;
       case "new-client": clientForm(null); break;
       case "edit-client": clientForm(S.clients.find((x) => x.id === b.dataset.c)); break;
       case "new-member": memberForm(null); break;
