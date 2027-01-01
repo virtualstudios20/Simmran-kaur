@@ -64,6 +64,10 @@ h2 small { font-family: var(--f-body); font-weight: 400; font-size: 13px; color:
 .tile.post .val { color: var(--post); }
 .tile.warn { border-color: var(--amber); background: var(--amber-soft); }
 .tile.warn .val { color: var(--amber); }
+.tile.click { font: inherit; text-align: left; cursor: pointer; color: inherit; width: 100%; }
+.tile.click:hover { border-color: var(--accent); }
+.tile.click.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, transparent); }
+.tile .more { margin-top: 4px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .members { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .mcard { text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; color: var(--ink); min-width: 0; }
 .mcard:hover { border-color: var(--muted); }
@@ -419,6 +423,37 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     return `<div class="cyc" role="group" aria-label="Cycle"><button class="iconbtn" data-act="cyc" data-n="-1" aria-label="Earlier cycle">‹</button><span>${offsetLabel()}</span><button class="iconbtn" data-act="cyc" data-n="1" aria-label="Later cycle" ${S.offset >= 0 ? "disabled" : ""}>›</button></div>`;
   }
 
+  // Opened by tapping the "Need attention" or "Pending from last cycle" tiles.
+  function topDetail(items, showWho) {
+    if (S.topOpen === "att") {
+      const rank = { missed: 0, atrisk: 1, behind: 2 };
+      const list = items.filter(({ d }) => ["behind", "atrisk", "missed"].includes(d.status)).sort((a, b) => rank[a.d.status] - rank[b.d.status] || (a.d.renew < b.d.renew ? -1 : 1));
+      const why = (d) => d.status === "missed" ? "Cycle ended before the work was finished" : d.status === "atrisk" ? "Renews in " + d.daysLeft + (d.daysLeft === 1 ? " day" : " days") + " and work is still left" : "Slower than it should be by today";
+      return `<section id="top-detail"><h2>Need attention <small>${list.length} ${list.length === 1 ? "client" : "clients"} · ${offsetLabel().toLowerCase()}</small></h2>
+        <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th>${showWho ? "<th>Handled by</th>" : ""}<th>Cycle</th><th>Reels left</th><th>Posts left</th><th>Yet to shoot</th><th>Why</th></tr></thead><tbody>${list.map(({ c, d }) => { const m = memberOf(c); return `<tr>
+          <td><button class="cname" data-act="client" data-c="${c.id}">${esc(c.name)}</button></td>
+          ${showWho ? `<td>${esc(m ? m.name : "Unassigned")}</td>` : ""}
+          <td>${fmt(d.start)} → ${fmt(d.renew)}<div class="meta">${d.over ? "Cycle ended" : d.daysLeft + (d.daysLeft === 1 ? " day" : " days") + " left"}</div></td>
+          <td><b style="color:var(--reel)">${Math.max(0, d.tr - d.reels)}</b> <span class="meta">(${d.reels}/${d.tr} done)</span></td>
+          <td><b style="color:var(--post)">${Math.max(0, d.tp - d.posts)}</b> <span class="meta">(${d.posts}/${d.tp} done)</span></td>
+          <td>${toShootText(d)}</td>
+          <td><span class="pill p-${d.status}">${statusText(d)}</span><div class="meta">${why(d)}</div></td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty"><strong>Nobody needs attention</strong>Every client is on track.</div>`}</div></section>`;
+    }
+    if (S.topOpen === "last") {
+      const list = items.map(({ c }) => ({ c, lc: lastCycle(c) })).filter((x) => x.lc && (x.lc.reels || x.lc.posts)).sort((a, b) => (b.lc.reels + b.lc.posts) - (a.lc.reels + a.lc.posts));
+      const tr = list.reduce((a, x) => a + x.lc.reels, 0), tp = list.reduce((a, x) => a + x.lc.posts, 0);
+      return `<section id="top-detail"><h2>Pending from last cycle <small>${list.length} ${list.length === 1 ? "client" : "clients"} · ${tr} reels · ${tp} posts not done</small></h2>
+        <div class="panel">${list.length ? `<div class="scroll"><table><thead><tr><th>Client</th>${showWho ? "<th>Handled by</th>" : ""}<th>Last cycle</th><th>Reels pending</th><th>Posts pending</th><th>Latest note</th></tr></thead><tbody>${list.map(({ c, lc }) => { const m = memberOf(c), n = planOf(c).notes[0]; return `<tr>
+          <td><button class="cname" data-act="client" data-c="${c.id}">${esc(c.name)}</button></td>
+          ${showWho ? `<td>${esc(m ? m.name : "Unassigned")}</td>` : ""}
+          <td>${fmt(lc.d.start)} → ${fmt(lc.d.renew)}</td>
+          <td><b style="color:var(--reel)">${lc.reels}</b> <span class="meta">of ${lc.d.tr}</span></td>
+          <td><b style="color:var(--post)">${lc.posts}</b> <span class="meta">of ${lc.d.tp}</span></td>
+          <td>${n ? `<div style="max-width:320px;overflow-wrap:anywhere">${esc(n.text)}</div><span class="meta">${esc(n.by || "")}</span>` : '<span class="meta">—</span>'}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty"><strong>Nothing pending</strong>Every client finished last cycle's work.</div>`}</div></section>`;
+    }
+    return "";
+  }
+  const tileBtn = (k, cls, inner) => `<button type="button" class="tile click ${cls} ${S.topOpen === k ? "on" : ""}" data-act="top" data-k="${k}" aria-expanded="${S.topOpen === k}">${inner}<span class="more">${S.topOpen === k ? "Hide list ▴" : "See which clients ▾"}</span></button>`;
   function viewTracker() {
     if (!S.team.length && !S.clients.length) {
       return `<div class="bar"><h1>Tracker</h1></div><div class="panel"><div class="empty"><strong>Set up your team</strong>Add your team members first, then add each client under the person who handles them, with their renewal date and monthly reels and posts.<div class="acts" data-admin><button class="btn primary" data-act="new-member">+ Add team member</button><button class="btn" data-act="sample">Try with sample data</button></div></div></div>`;
@@ -464,9 +499,10 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
         <div class="tile"><span class="lbl">${offsetLabel()}</span><span class="val">${done}<small> / ${rowsData.length}</small></span><span class="sub">clients fully delivered</span></div>
         <div class="tile reel"><span class="lbl">Reels posted</span><span class="val">${dr}<small> / ${tr}</small></span><span class="sub">${tr ? Math.round((dr / tr) * 100) : 0}% of target</span></div>
         <div class="tile post"><span class="lbl">Posts published</span><span class="val">${dp}<small> / ${tp}</small></span><span class="sub">${tp ? Math.round((dp / tp) * 100) : 0}% of target</span></div>
-        <div class="tile ${attention ? "warn" : ""}"><span class="lbl">Need attention</span><span class="val">${attention}</span><span class="sub">Behind, renewing soon or missed</span></div>
-        <div class="tile ${pr + pp ? "warn" : ""}"><span class="lbl">Pending from last cycle</span><span class="val">${pr + pp}</span><span class="sub">${pr} reels · ${pp} posts not done</span></div>
+        ${tileBtn("att", attention ? "warn" : "", `<span class="lbl">Need attention</span><span class="val">${attention}</span><span class="sub">Behind, renewing soon or missed</span>`)}
+        ${tileBtn("last", pr + pp ? "warn" : "", `<span class="lbl">Pending from last cycle</span><span class="val">${pr + pp}</span><span class="sub">${pr} reels · ${pp} posts not done</span>`)}
       </section>
+      ${topDetail(rowsData.filter(({ c }) => S.member === "all" || (S.member === "none" ? !memberOf(c) : c.memberId === S.member)), true)}
       <section><h2>Team <small>Pick a person to see only their clients</small></h2><div class="members">${cards}</div></section>
       <section>
         <div class="filters" style="margin-bottom:10px">
@@ -654,10 +690,11 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
       <section class="strip" aria-label="Your summary">
         <div class="tile reel"><span class="lbl">Reels left</span><span class="val">${rl}</span><span class="sub">across ${mine.length} ${mine.length === 1 ? "client" : "clients"}</span></div>
         <div class="tile post"><span class="lbl">Posts left</span><span class="val">${pl}</span><span class="sub">across ${mine.length} ${mine.length === 1 ? "client" : "clients"}</span></div>
-        <div class="tile ${behind ? "warn" : ""}"><span class="lbl">Need attention</span><span class="val">${behind}</span><span class="sub">Behind, renewing soon or missed</span></div>
-        <div class="tile ${lr + lp ? "warn" : ""}"><span class="lbl">Pending from last cycle</span><span class="val">${lr + lp}</span><span class="sub">${lr} reels · ${lp} posts not done</span></div>
+        ${tileBtn("att", behind ? "warn" : "", `<span class="lbl">Need attention</span><span class="val">${behind}</span><span class="sub">Behind, renewing soon or missed</span>`)}
+        ${tileBtn("last", lr + lp ? "warn" : "", `<span class="lbl">Pending from last cycle</span><span class="val">${lr + lp}</span><span class="sub">${lr} reels · ${lp} posts not done</span>`)}
         <div class="tile"><span class="lbl">Next deadline</span><span class="val" style="font-size:20px">${next ? fmt(next.d.renew) : "—"}</span><span class="sub">${next ? esc(next.c.name) : "Nothing pending"}</span></div>
       </section>
+      ${topDetail(mine, false)}
       <p class="notice">Tap <b>+</b> each time a reel or post goes live, or type the total. The small mark on each bar shows where you should be by today.</p>
       ${mine.length ? `<div class="wgrid">${cards}</div>` : `<div class="panel"><div class="empty"><strong>No clients assigned to you</strong>Ask the owner to assign your clients to you.</div></div>`}`;
   }
@@ -829,6 +866,7 @@ label.f { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var
     switch (a) {
       case "close": closeModal(); break;
       case "cyc": S.offset = Math.min(0, S.offset + Number(b.dataset.n)); render(); break;
+      case "top": S.topOpen = S.topOpen === b.dataset.k ? null : b.dataset.k; render(); if (S.topOpen) setTimeout(() => { const el = document.getElementById("top-detail"); if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, 30); break;
       case "filter": S.member = b.dataset.m; try { localStorage.setItem("smt-member", S.member); } catch (err) {} render(); break;
       case "bump": bump(b.dataset.c, b.dataset.f, Number(b.dataset.n)); break;
       case "pick-me": if (!S.isAdmin) { if (S.myId) save("work/" + S.myId, { memberId: b.dataset.m, at: new Date().toISOString() }).then((ok) => ok && toast("Sent to the owner for approval")); break; }
